@@ -50,7 +50,7 @@
 // refresh pass, starting a new one every IB_STEP_INTERVAL_MS, so you can see
 // each step. A full draw then takes about 7 s instead of about 4.5 s.
 // 0 = original single-pass refresh.
-#define IB_STEP_INTERVAL_MS 1000UL
+#define IB_STEP_INTERVAL_MS 1000
 
 #define GREEN_BTN_GPIO 3    // tap: orientation flip / 5s hold: pull now (dashboard); reset-screen flip (AP)
 #define WHITE_BTN_R_GPIO 4  // right white — the only ext1 wake-capable white button
@@ -126,13 +126,15 @@ static const uint8_t LUT_KK_GRAY[] = {
   0x10,0x02,0x01,0x02,0x01,0x01 };
 static const uint8_t CMD_USER_GRAY[] = { 0x17,0x3F,0x3F,0x07,0x06,0x12 };
 
-void checkBusy(uint16_t timeoutMs = 10000) {
+// Returns false if the panel was still BUSY at the timeout.
+bool checkBusy(uint16_t timeoutMs = 10000) {
   delay(10);
   unsigned long t0 = millis();
   while (!digitalRead(EPD_BUSY_PIN)) {
-    if (millis() - t0 > timeoutMs) { Serial.println("[IB] WARN: BUSY timeout"); break; }
+    if (millis() - t0 > timeoutMs) { Serial.println("[IB] WARN: BUSY timeout"); return false; }
     delay(10);
   }
+  return true;
 }
 void writeCommand(uint8_t c) {
   hspi.beginTransaction(spiSet);
@@ -173,6 +175,10 @@ void initGrayMode() {
 #define LUT_STATE_BYTES 6
 #define LUT_STATES (sizeof(LUT_WW_GRAY) / LUT_STATE_BYTES)  // 7
 #define LUT_ALL_STATES (-1)
+static_assert(sizeof(LUT_VCOM_GRAY) == sizeof(LUT_WW_GRAY) && sizeof(LUT_KW_GRAY) == sizeof(LUT_WW_GRAY) &&
+              sizeof(LUT_WK_GRAY) == sizeof(LUT_WW_GRAY) && sizeof(LUT_KK_GRAY) == sizeof(LUT_WW_GRAY),
+              "gray LUTs must share one state count");
+static_assert(sizeof(LUT_WW_GRAY) % LUT_STATE_BYTES == 0, "gray LUT must be whole 6-byte states");
 void writeLUTState(uint8_t c, const uint8_t* l, uint16_t n, int state) {
   writeCommand(c);
   if (state == LUT_ALL_STATES) { for (uint16_t i = 0; i < n; i++) writeData(l[i]); return; }
@@ -180,6 +186,7 @@ void writeLUTState(uint8_t c, const uint8_t* l, uint16_t n, int state) {
   for (uint16_t i = 0; i < n; i++) writeData(i < LUT_STATE_BYTES ? st[i] : 0x00);
 }
 void loadGrayLUTs(int state) {
+  if (state != LUT_ALL_STATES && (state < 0 || state >= (int)LUT_STATES)) return;
   writeLUTState(0x20, LUT_VCOM_GRAY, sizeof(LUT_VCOM_GRAY), state); checkBusy();
   writeLUTState(0x21, LUT_WW_GRAY, sizeof(LUT_WW_GRAY), state); checkBusy();
   writeLUTState(0x22, LUT_KW_GRAY, sizeof(LUT_KW_GRAY), state); checkBusy();
@@ -208,9 +215,10 @@ void uploadFrame(const uint8_t* fb) {
     digitalWrite(EPD_CS_PIN, HIGH); hspi.endTransaction();
   }
 }
-void refreshDisplay() { writeCommand(0x12); delay(100); checkBusy(); }
+bool refreshDisplay() { writeCommand(0x12); delay(100); return checkBusy(); }
 void sleepDisplay() { writeCommand(0x02); checkBusy(); writeCommand(0x07); writeData(0xA5); }
 
+#if IB_STEP_INTERVAL_MS > 0
 // Run the gray waveform one state at a time, starting a new state every
 // IB_STEP_INTERVAL_MS. This works because the panel holds the RAM planes between
 // refreshes (0x50 N2OCP = 0, so new data is never copied to old), so each pass
@@ -219,7 +227,10 @@ void refreshStepped() {
   for (int s = 0; s < (int)LUT_STATES; s++) {
     unsigned long stepStart = millis();
     loadGrayLUTs(s);
-    refreshDisplay();
+    if (!refreshDisplay()) {  // never reload LUTs or re-trigger 0x12 on a still-busy panel
+      Serial.printf("[IB] WARN: step %d/%d BUSY timeout -> abort stepped refresh\n", s + 1, (int)LUT_STATES);
+      return;
+    }
     Serial.printf("[IB] waveform step %d/%d\n", s + 1, (int)LUT_STATES);
     if (s + 1 < (int)LUT_STATES) {
       unsigned long spent = millis() - stepStart;
@@ -227,14 +238,21 @@ void refreshStepped() {
     }
   }
 }
+#endif
 
 // Draw whatever is in g_fb (native -> panel canvas via per-byte NOT).
 void drawFrame() {
   for (uint32_t i = 0; i < IB_FRAME_LEN; i++) g_fb[i] = ~g_fb[i];
   unsigned long t0 = millis();
-  initGrayMode(); uploadFrame(g_fb);
-  if (IB_STEP_INTERVAL_MS > 0) refreshStepped();
-  else { loadGrayLUTs(LUT_ALL_STATES); refreshDisplay(); }
+  initGrayMode();
+#if IB_STEP_INTERVAL_MS > 0
+  uploadFrame(g_fb);
+  refreshStepped();
+#else
+  loadGrayLUTs(LUT_ALL_STATES);  // original order: LUTs, then RAM, then refresh
+  uploadFrame(g_fb);
+  refreshDisplay();
+#endif
   sleepDisplay();
   Serial.printf("[IB] drew frame in %lu ms\n", millis() - t0);
 }
