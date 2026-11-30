@@ -11,7 +11,7 @@ Monorepo managed via npm workspaces: `packages/core` (types, layout), `packages/
 - `npm test` — run all tests (Vitest)
 - `npm run lint` — ESLint all packages
 - `npm run format:check` — Prettier formatting validation
-- Quality gate: `npm run build && npm test && npm run lint && npm run format:check`
+- Quality gate: `npm run gate` (typecheck → lint → format:check → test → build)
 
 ## Coding Style
 

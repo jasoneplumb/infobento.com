@@ -23,25 +23,14 @@ while IFS=' ' read -r local_ref local_sha remote_ref remote_sha; do
 done <<< "$push_input"
 
 if [ "$source_changed" = "false" ]; then
-  echo "No source files in push — skipping tests and build"
+  echo "No source files in push — skipping quality gate"
   exit 0
 fi
 
-# Run tests
-if [ -z "$SKIP_TESTS" ]; then
-  echo "Running tests..."
-  npm test || {
-    echo "Tests failed. Push aborted."
-    exit 1
-  }
-else
-  echo "Skipping tests (SKIP_TESTS set)"
-fi
-
-# Validate build
-echo "Validating build..."
-npm run build || {
-  echo "Build failed. Push aborted."
+# Run the full quality gate (typecheck, lint, format:check, test, build)
+echo "Running quality gate..."
+npm run gate || {
+  echo "Quality gate failed. Push aborted (set SKIP_PREPUSH=1 to bypass)."
   exit 1
 }
 

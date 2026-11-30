@@ -9,13 +9,20 @@ npm run typecheck    # Type-check all packages
 npm test             # Run all tests (vitest)
 npm run lint         # Lint all packages (eslint)
 npm run format:check # Check formatting (prettier)
+npm run gate         # Full pre-PR quality gate (all of the above, in order)
 ```
 
 ## Quality Gate (run before committing)
 
 ```bash
-npm run build && npm test && npm run lint && npm run format:check
+npm run gate
 ```
+
+`gate` is the single pre-PR command: `typecheck → lint → format:check → test →
+build`, stopping at the first failure. Run it instead of the steps piecemeal —
+`build` alone never type-checks `packages/web` (the root `tsc -b` does not
+reference it, and `vite build` strips types without checking them); only
+`typecheck` does. The script is `typecheck`, not `type-check`.
 
 ## Monorepo Structure
 
