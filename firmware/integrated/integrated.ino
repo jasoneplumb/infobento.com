@@ -185,13 +185,15 @@ void writeLUTState(uint8_t c, const uint8_t* l, uint16_t n, int state) {
   const uint8_t* st = l + (uint16_t)state * LUT_STATE_BYTES;
   for (uint16_t i = 0; i < n; i++) writeData(i < LUT_STATE_BYTES ? st[i] : 0x00);
 }
-void loadGrayLUTs(int state) {
-  if (state != LUT_ALL_STATES && (state < 0 || state >= (int)LUT_STATES)) return;
-  writeLUTState(0x20, LUT_VCOM_GRAY, sizeof(LUT_VCOM_GRAY), state); checkBusy();
-  writeLUTState(0x21, LUT_WW_GRAY, sizeof(LUT_WW_GRAY), state); checkBusy();
-  writeLUTState(0x22, LUT_KW_GRAY, sizeof(LUT_KW_GRAY), state); checkBusy();
+// Returns false on a bad state or a BUSY timeout between LUT writes.
+bool loadGrayLUTs(int state) {
+  if (state != LUT_ALL_STATES && (state < 0 || state >= (int)LUT_STATES)) return false;
+  writeLUTState(0x20, LUT_VCOM_GRAY, sizeof(LUT_VCOM_GRAY), state); if (!checkBusy()) return false;
+  writeLUTState(0x21, LUT_WW_GRAY, sizeof(LUT_WW_GRAY), state); if (!checkBusy()) return false;
+  writeLUTState(0x22, LUT_KW_GRAY, sizeof(LUT_KW_GRAY), state); if (!checkBusy()) return false;
   writeLUTState(0x23, LUT_WK_GRAY, sizeof(LUT_WK_GRAY), state);
   writeLUTState(0x24, LUT_KK_GRAY, sizeof(LUT_KK_GRAY), state);
+  return true;
 }
 void uploadFrame(const uint8_t* fb) {
   const uint32_t bpr = EPD_W / 4;
@@ -216,7 +218,8 @@ void uploadFrame(const uint8_t* fb) {
   }
 }
 bool refreshDisplay() { writeCommand(0x12); delay(100); return checkBusy(); }
-void sleepDisplay() { writeCommand(0x02); checkBusy(); writeCommand(0x07); writeData(0xA5); }
+// Wait for BUSY low before power-off too: an aborted stepped refresh can get here mid-waveform.
+void sleepDisplay() { checkBusy(); writeCommand(0x02); checkBusy(); writeCommand(0x07); writeData(0xA5); }
 
 #if IB_STEP_INTERVAL_MS > 0
 // Run the gray waveform one state at a time, starting a new state every
@@ -226,8 +229,7 @@ void sleepDisplay() { writeCommand(0x02); checkBusy(); writeCommand(0x07); write
 void refreshStepped() {
   for (int s = 0; s < (int)LUT_STATES; s++) {
     unsigned long stepStart = millis();
-    loadGrayLUTs(s);
-    if (!refreshDisplay()) {  // never reload LUTs or re-trigger 0x12 on a still-busy panel
+    if (!loadGrayLUTs(s) || !refreshDisplay()) {  // never reload LUTs or re-trigger 0x12 on a busy panel
       Serial.printf("[IB] WARN: step %d/%d BUSY timeout -> abort stepped refresh\n", s + 1, (int)LUT_STATES);
       return;
     }
