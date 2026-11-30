@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.40.0] - 2026-11-29
+
+### Added
+
+- **Slow-motion display refresh, about one waveform step per second (#306, #307).** The reTerminal E1001's gray refresh used to play its whole 7-step waveform in one ~4.5 s pass. Each step now runs as its own refresh pass, about 1 s apart, so a draw takes about 7 s. Each pass loads its step into the first LUT slot and zeroes the rest, because the controller stops at the first empty step. The panel keeps the old and new images between passes, so the total drive matches the single-pass waveform. `IB_STEP_INTERVAL_MS` (default 1000, `0` restores the single pass) selects the mode at build time. A BUSY timeout aborts the sequence instead of re-triggering a busy panel, and the panel waits for BUSY to clear before powering down. Bench-verified on the E1001 against the local dev API: steps 1–7 logged, `drew frame in 7106 ms`, correct polarity.
+
+### Fixed
+
+- **Weather-type boxes stayed empty in the editor under Firefox tracking protection (#287, #295).** Firefox Enhanced Tracking Protection and similar content blockers block Open-Meteo when the browser calls it, so weather, forecast, sun, AQI, UV and pollen boxes never filled in. The editor now calls a same-origin `GET /api/box-data/:type` route, which runs the same `@infobento/data` fetchers as device hydration. The route validates its parameters and caches successes in a bounded LRU. Cache misses share the Nominatim queue with device hydration, with per-client (30/min) and global (8 in flight) limits. Open-Meteo and Nager.Date requests now send the identifying User-Agent.
+- **A reload dropped the editor to local mode (#284, #291).** The selected device lived only in memory, so after a reload edits silently stopped reaching it. The selection is now remembered across reloads and restored for a signed-in user. A 403 or 404 forgets it, while a 401 or a transient failure keeps it. A header pill shows "Saving to <pair code>" or "Local only".
+
+### Documentation
+
+- **The 5 s green-button hold is documented alongside the tap (#289, #290).** The setup guide, briefs, hardware and architecture docs now describe both green-button actions. The setup screen still says to tap only, since the hold works only once the device is configured.
+
 ## [0.39.0] - 2026-11-20
 
 ### Added
