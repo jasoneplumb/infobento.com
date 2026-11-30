@@ -227,7 +227,7 @@ infobento.com/
 
 **Current version:** v0.38.3
 **Tests:** 58 test files across `packages/*/src/**/*.test.ts`
-**Quality gate:** `npm run build && npm test && npm run lint && npm run format:check`
+**Quality gate:** `npm run gate` (typecheck → lint → format:check → test → build)
 
 ---
 

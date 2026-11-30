@@ -8,7 +8,7 @@
 
 ## Testing
 
-- [ ] `npm run build && npm test && npm run lint && npm run format:check` passes
+- [ ] `npm run gate` passes
 
 ## Checklist
 
