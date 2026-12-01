@@ -26,6 +26,7 @@ export {
 export { fetchAirQuality } from './air-quality.js';
 export { fetchUvIndex, uvCategory } from './uv.js';
 export { fetchPollen } from './pollen.js';
+export { resolveDateOffsets, UTC_OFFSET_TTL_MS, type UtcOffsetLookup } from './date-offsets.js';
 export { fetchIpLocation, type IpLocationOptions, type IpLocationResult } from './ip-location.js';
 export { USER_AGENT } from './user-agent.js';
 

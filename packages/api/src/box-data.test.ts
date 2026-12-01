@@ -53,6 +53,13 @@ describe('parseBoxDataRequest', () => {
     expect(errorOf('forecast3d', { location: 'Oslo', days: '21' })).toBe('Invalid days');
   });
 
+  it('keys the date box UTC offset by normalized location (#310)', () => {
+    expect(keyOf('utcoffset', { location: ' Portland,  Oregon ' })).toBe(
+      'utcoffset:portland, oregon',
+    );
+    expect(errorOf('utcoffset', {})).toBe('Invalid or missing location');
+  });
+
   it('requires a two-letter country code for holidays', () => {
     expect(keyOf('holidays', { country: ' gb ' })).toBe('holidays:GB');
     expect(errorOf('holidays', {})).toBe('Invalid or missing country');

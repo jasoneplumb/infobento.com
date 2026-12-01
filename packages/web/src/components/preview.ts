@@ -6,6 +6,8 @@
 
 import { getBoxes, getDeviceProfile, getCornerRadius } from '../state';
 import { toBentoConfig } from '../config-map';
+import { lookupUtcOffset } from '../api';
+import { resolveDateOffsets } from '@infobento/data';
 
 /** Cached img elements for landscape and portrait, reused across renders */
 let _imgLandscape: HTMLImageElement | undefined;
@@ -126,13 +128,20 @@ function renderPreviewNow(containerId: string): void {
   const controller = new AbortController();
   _pendingRequest = controller;
 
-  // Fetch both landscape + portrait PNGs as base64 JSON
-  fetch('/api/preview?scale=1&dual=1', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(config),
-    signal: controller.signal,
-  })
+  // /api/preview renders the config as sent, without hydration, so give date
+  // boxes their location's UTC offset here, by the same precedence device
+  // hydration uses. Otherwise the preview shows the server's UTC date (#310).
+  // The signal makes a superseded render skip its uncached lookups entirely.
+  resolveDateOffsets(config.boxes, (city) => lookupUtcOffset(city, controller.signal))
+    .then((resolved) => {
+      // Fetch both landscape + portrait PNGs as base64 JSON
+      return fetch('/api/preview?scale=1&dual=1', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...config, boxes: resolved }),
+        signal: controller.signal,
+      });
+    })
     .then((res) => {
       if (!res.ok) throw new Error(`Preview API returned ${String(res.status)}`);
       return res.json() as Promise<{

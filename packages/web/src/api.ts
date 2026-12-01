@@ -10,6 +10,7 @@
 
 import type {
   AQIData,
+  DateData,
   Forecast3DEntry,
   ForecastEntry,
   HolidayData,
@@ -23,7 +24,7 @@ import type {
 // proxy routes return exactly these). Imported for the local annotations below
 // and re-exported, so the two packages never drift apart.
 import type { QuoteResult, HoroscopeResult, OnThisDayResult, StocksResult } from '@infobento/data';
-import { isValidCountryCode } from '@infobento/data';
+import { isValidCountryCode, UTC_OFFSET_TTL_MS } from '@infobento/data';
 
 export type { QuoteResult, HoroscopeResult, OnThisDayResult, StocksResult };
 
@@ -77,6 +78,93 @@ export function fetchForecast3D(
   unit: 'F' | 'C' = 'F',
 ): Promise<Forecast3DEntry[] | null> {
   return fetchForLocation<Forecast3DEntry[]>('forecast3d', location, { days: String(days), unit });
+}
+
+/** The location's current UTC offset, so the date box shows its local date. */
+export function fetchUtcOffset(location: string): Promise<DateData | null> {
+  return fetchForLocation<DateData>('utcoffset', location);
+}
+
+// The preview resolves date-box offsets on every render (#310), so memoize per
+// city: single-flight, failures not stored (the next render retries), and
+// expiring with the server's copy (shared TTL) so a DST change is picked up.
+const resolvedOffsets = new Map<string, { readonly at: number; readonly offset: number }>();
+const inflightOffsets = new Map<string, Promise<number | undefined>>();
+
+/**
+ * How long a render waits before an uncached lookup. Typing a location
+ * re-renders per keystroke; without this wait each half-typed city would cost
+ * an upstream-bound /api/box-data miss and could trip its per-client limit.
+ */
+export const OFFSET_LOOKUP_SETTLE_MS = 400;
+
+function cachedOffset(key: string): number | undefined {
+  const hit = resolvedOffsets.get(key);
+  return hit && Date.now() - hit.at < UTC_OFFSET_TTL_MS ? hit.offset : undefined;
+}
+
+const abortError = (): DOMException => new DOMException('superseded', 'AbortError');
+
+/** `work`'s result, or an AbortError as soon as `signal` aborts (`work` itself runs on). */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortError());
+  return new Promise<T>((resolve, reject) => {
+    const abort = (): void => reject(abortError());
+    signal.addEventListener('abort', abort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
+
+/** Start the lookup for `key`, or join the one already in flight. Never rejects. */
+function requestOffset(key: string, location: string): Promise<number | undefined> {
+  let pending = inflightOffsets.get(key);
+  if (!pending) {
+    pending = fetchUtcOffset(location)
+      .then((data) => {
+        if (!data) return undefined;
+        resolvedOffsets.set(key, { at: Date.now(), offset: data.utcOffsetSeconds });
+        return data.utcOffsetSeconds;
+      })
+      .finally(() => inflightOffsets.delete(key));
+    inflightOffsets.set(key, pending);
+  }
+  return pending;
+}
+
+/**
+ * A city's UTC offset in seconds, cached per session; undefined on failure.
+ * With `signal`, the result rejects with an AbortError as soon as `signal`
+ * aborts, and an uncached lookup first waits OFFSET_LOOKUP_SETTLE_MS, sending
+ * nothing if aborted meanwhile. Once sent, a request is shared by every caller
+ * and never cancelled, so a newer render joining it can't get a cancelled result.
+ */
+export function lookupUtcOffset(city: string, signal?: AbortSignal): Promise<number | undefined> {
+  // Normalized like the route's parseLocation, so spacing variants share a key.
+  const location = city.trim().replace(/\s+/g, ' ');
+  const key = location.toLowerCase();
+  const cached = cachedOffset(key);
+  if (cached !== undefined) return Promise.resolve(cached);
+  if (!signal) return requestOffset(key, location);
+
+  return untilAborted(
+    (async (): Promise<number | undefined> => {
+      if (!inflightOffsets.has(key)) {
+        await new Promise((resolve) => setTimeout(resolve, OFFSET_LOOKUP_SETTLE_MS));
+        // Superseded during the wait: the caller already has its AbortError.
+        if (signal.aborted) return undefined;
+        const settled = cachedOffset(key);
+        if (settled !== undefined) return settled;
+      }
+      return requestOffset(key, location);
+    })(),
+    signal,
+  );
+}
+
+/** Test seam: forget every cached and in-flight offset. */
+export function _resetUtcOffsetCacheForTesting(): void {
+  resolvedOffsets.clear();
+  inflightOffsets.clear();
 }
 
 /** Today's sunrise, sunset and day length. */
