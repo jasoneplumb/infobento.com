@@ -10,6 +10,7 @@
  *          server.ts owns caching, admission (rate limits) and the response.
  */
 
+import type { DateData } from '@infobento/core';
 import {
   fetchAirQuality,
   fetchForecast,
@@ -17,6 +18,7 @@ import {
   fetchNextPublicHoliday,
   fetchPollen,
   fetchSunTimes,
+  fetchUtcOffset,
   fetchUvIndex,
   fetchWeather,
   isValidCountryCode,
@@ -26,6 +28,7 @@ import {
   FORECAST3D_TTL_MS,
   FORECAST_TTL_MS,
   HOLIDAYS_TTL_MS,
+  OFFSET_TTL_MS,
   POLLEN_TTL_MS,
   SUN_TTL_MS,
   UV_TTL_MS,
@@ -117,6 +120,12 @@ function locationOnly(
   };
 }
 
+/** A location's UTC offset as the date box's `DateData`; null on failure. */
+async function fetchDateData(location: string): Promise<DateData | null> {
+  const offset = await fetchUtcOffset(location);
+  return offset === null ? null : { utcOffsetSeconds: offset };
+}
+
 /**
  * Parse a box-data request. `type` is the route's `:type` segment; `query`
  * reads a single query parameter. Returns a 400-worthy error message for an
@@ -172,6 +181,10 @@ export function parseBoxDataRequest(type: string, query: Query): BoxDataParseRes
       return locationOnly(type, UV_TTL_MS, fetchUvIndex, query);
     case 'pollen':
       return locationOnly(type, POLLEN_TTL_MS, fetchPollen, query);
+    case 'utcoffset':
+      // The date box's timezone (#310): the editor preview needs the same
+      // offset device hydration resolves, shaped as core's DateData.
+      return locationOnly(type, OFFSET_TTL_MS, fetchDateData, query);
     case 'holidays': {
       const code = (query('country') ?? '').trim().toUpperCase();
       if (!isValidCountryCode(code)) return fail('Invalid or missing country');

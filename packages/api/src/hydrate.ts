@@ -95,7 +95,7 @@ export const HOLIDAYS_TTL_MS = 12 * 60 * 60 * 1000;
 // A location's UTC offset is stable across a pull cycle; cache it like sun times.
 // Deliberately NOT scaled by the refresh interval: it's location metadata (not
 // content the user expects to rotate) and sits on the rate-limited Nominatim path.
-const OFFSET_TTL_MS = 6 * 60 * 60 * 1000;
+export const OFFSET_TTL_MS = 6 * 60 * 60 * 1000;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Floor under the scaled TTLs: the bench/testing cadences (down to a 15 s pull

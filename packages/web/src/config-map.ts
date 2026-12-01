@@ -120,6 +120,7 @@ export function toBentoBox(editor: EditorBox): BentoBox {
         config: {
           type: 'date',
           ...(city ? { city } : {}),
+          ...(city && c.data ? { data: c.data } : {}),
           ...(c.showYearProgress !== undefined ? { showYearProgress: c.showYearProgress } : {}),
         },
       };
@@ -233,6 +234,29 @@ const TARGET_PROFILE: DeviceProfilePreset =
   DEVICE_PROFILES.find((p) => p.id === DEFAULT_PROFILE_ID) ?? DEVICE_PROFILES[0];
 
 /**
+ * Give a date box with no offset of its own the weather box's, mirroring the
+ * fallback device hydration applies (api hydrate.ts `resolveDateOffsets`), so
+ * the preview shows the same local date the device will (#310). Without any
+ * offset the renderer falls back to the server clock, as on the device.
+ */
+function withDateOffsets(boxes: readonly BentoBox[]): BentoBox[] {
+  let shared: number | undefined;
+  for (const box of boxes) {
+    if (box.type === 'weather' && box.config?.data?.utcOffsetSeconds !== undefined) {
+      shared = box.config.data.utcOffsetSeconds;
+      break;
+    }
+  }
+  if (shared === undefined) return [...boxes];
+  const data = { utcOffsetSeconds: shared };
+  return boxes.map((box) =>
+    box.type === 'date' && box.config?.data === undefined
+      ? { ...box, config: { ...(box.config ?? { type: 'date' as const }), data } }
+      : box,
+  );
+}
+
+/**
  * Build a full core BentoConfig from the current editor boxes + style state.
  * `profile` sets width/height; it defaults to the device target, and only the
  * editor preview overrides it with the simulator's profile.
@@ -242,7 +266,7 @@ export function toBentoConfig(
   profile: DeviceProfilePreset = TARGET_PROFILE,
 ): BentoConfig {
   return {
-    boxes: boxes.map(toBentoBox),
+    boxes: withDateOffsets(boxes.map(toBentoBox)),
     refreshesPerDay: getRefreshesPerDay(),
     showHeaders: getShowHeaders(),
     fontSize: getFontSize(),
@@ -335,6 +359,7 @@ export function fromBentoBox(box: BentoBox): ExportBox {
       config = {
         city: str(cfg?.['city']),
         showYearProgress: cfg?.['showYearProgress'] as boolean | undefined,
+        data: cfg?.['data'],
       } as DateConfig;
       break;
     case 'moon':

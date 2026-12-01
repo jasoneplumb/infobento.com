@@ -10,6 +10,7 @@
 
 import type {
   AQIData,
+  DateData,
   Forecast3DEntry,
   ForecastEntry,
   HolidayData,
@@ -77,6 +78,11 @@ export function fetchForecast3D(
   unit: 'F' | 'C' = 'F',
 ): Promise<Forecast3DEntry[] | null> {
   return fetchForLocation<Forecast3DEntry[]>('forecast3d', location, { days: String(days), unit });
+}
+
+/** The location's current UTC offset, so the date box shows its local date. */
+export function fetchUtcOffset(location: string): Promise<DateData | null> {
+  return fetchForLocation<DateData>('utcoffset', location);
 }
 
 /** Today's sunrise, sunset and day length. */

@@ -126,6 +126,51 @@ describe('toBentoConfig (export = drop-in device config)', () => {
     expect(validateBentoConfig(located).valid).toBe(true);
   });
 
+  // #310: without an offset the preview rendered the server's UTC date.
+  it('date box: carries its own resolved offset, else the weather box offset', () => {
+    const MST = -7 * 3600;
+    const PST = -8 * 3600;
+    const own = toBentoConfig([
+      {
+        id: 1,
+        type: 'date',
+        label: 'Date',
+        config: { city: 'Portland', data: { utcOffsetSeconds: PST } },
+      },
+      {
+        id: 2,
+        type: 'weather',
+        label: 'Weather',
+        config: {
+          city: 'Denver',
+          data: { temperature: 1, condition: 'Clear', high: 2, low: 0, utcOffsetSeconds: MST },
+        },
+      },
+    ]);
+    expect(own.boxes[0]?.config).toMatchObject({ data: { utcOffsetSeconds: PST } });
+    expect(validateBentoConfig(own).valid).toBe(true);
+
+    const fallback = toBentoConfig([
+      { id: 1, type: 'date', label: 'Date', config: {} },
+      {
+        id: 2,
+        type: 'weather',
+        label: 'Weather',
+        config: {
+          city: 'Portland',
+          data: { temperature: 1, condition: 'Rain', high: 2, low: 0, utcOffsetSeconds: PST },
+        },
+      },
+    ]);
+    expect(fallback.boxes[0]?.config).toMatchObject({ data: { utcOffsetSeconds: PST } });
+
+    // A cleared location must not keep sending the old city's offset.
+    const cleared = toBentoConfig([
+      { id: 1, type: 'date', label: 'Date', config: { data: { utcOffsetSeconds: PST } } },
+    ]);
+    expect((cleared.boxes[0]?.config as { data?: unknown }).data).toBeUndefined();
+  });
+
   it('date box: showYearProgress round-trips through toBentoConfig/fromBentoConfig', () => {
     const out = roundTrip({
       id: 10,
