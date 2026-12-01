@@ -131,7 +131,8 @@ function renderPreviewNow(containerId: string): void {
   // /api/preview renders the config as sent, without hydration, so give date
   // boxes their location's UTC offset here, by the same precedence device
   // hydration uses. Otherwise the preview shows the server's UTC date (#310).
-  resolveDateOffsets(config.boxes, lookupUtcOffset)
+  // The signal makes a superseded render skip its uncached lookups entirely.
+  resolveDateOffsets(config.boxes, (city) => lookupUtcOffset(city, controller.signal))
     .then((resolved) => {
       // A newer render superseded this one while the offsets resolved.
       if (controller.signal.aborted) throw new DOMException('superseded', 'AbortError');

@@ -24,7 +24,7 @@ import type {
 // proxy routes return exactly these). Imported for the local annotations below
 // and re-exported, so the two packages never drift apart.
 import type { QuoteResult, HoroscopeResult, OnThisDayResult, StocksResult } from '@infobento/data';
-import { InMemoryCache, isValidCountryCode, UTC_OFFSET_TTL_MS } from '@infobento/data';
+import { isValidCountryCode, UTC_OFFSET_TTL_MS } from '@infobento/data';
 
 export type { QuoteResult, HoroscopeResult, OnThisDayResult, StocksResult };
 
@@ -88,22 +88,72 @@ export function fetchUtcOffset(location: string): Promise<DateData | null> {
 // The preview resolves date-box offsets on every render (#310), so memoize per
 // city: single-flight, failures not stored (the next render retries), and
 // expiring with the server's copy (shared TTL) so a DST change is picked up.
-const utcOffsetCache = new InMemoryCache();
+const resolvedOffsets = new Map<string, { readonly at: number; readonly offset: number }>();
+const inflightOffsets = new Map<string, Promise<number | undefined>>();
 
-/** A city's UTC offset in seconds, cached per session; undefined on failure. */
-export function lookupUtcOffset(city: string): Promise<number | undefined> {
-  return utcOffsetCache
-    .get<number>(
-      // Normalized like the route's parseLocation, so spacing variants share a key.
-      `utcoffset:${city.trim().replace(/\s+/g, ' ').toLowerCase()}`,
-      async () => {
-        const data = await fetchUtcOffset(city);
-        if (!data) throw new Error(`no UTC offset for "${city}"`);
+/**
+ * How long a render waits before an uncached lookup. Typing a location
+ * re-renders per keystroke; without this wait each half-typed city would cost
+ * an upstream-bound /api/box-data miss and could trip its per-client limit.
+ */
+export const OFFSET_LOOKUP_SETTLE_MS = 400;
+
+function cachedOffset(key: string): number | undefined {
+  const hit = resolvedOffsets.get(key);
+  return hit && Date.now() - hit.at < UTC_OFFSET_TTL_MS ? hit.offset : undefined;
+}
+
+/** Resolve after `ms`, or reject with an AbortError once `signal` aborts. */
+function settle(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const abort = (): void => {
+      clearTimeout(timer);
+      reject(new DOMException('superseded', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort);
+      resolve();
+    }, ms);
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+  });
+}
+
+/**
+ * A city's UTC offset in seconds, cached per session; undefined on failure.
+ * With `signal`, an uncached lookup first waits OFFSET_LOOKUP_SETTLE_MS and
+ * rejects with an AbortError, sending nothing, if `signal` aborts meanwhile.
+ * Once sent, a request is shared by every caller and never aborted, so a newer
+ * render joining it can't be handed a cancelled result.
+ */
+export async function lookupUtcOffset(
+  city: string,
+  signal?: AbortSignal,
+): Promise<number | undefined> {
+  // Normalized like the route's parseLocation, so spacing variants share a key.
+  const location = city.trim().replace(/\s+/g, ' ');
+  const key = location.toLowerCase();
+  const cached = cachedOffset(key);
+  if (cached !== undefined) return cached;
+
+  if (signal && !inflightOffsets.has(key)) {
+    await settle(OFFSET_LOOKUP_SETTLE_MS, signal);
+    const settled = cachedOffset(key);
+    if (settled !== undefined) return settled;
+  }
+
+  let pending = inflightOffsets.get(key);
+  if (!pending) {
+    pending = fetchUtcOffset(location)
+      .then((data) => {
+        if (!data) return undefined;
+        resolvedOffsets.set(key, { at: Date.now(), offset: data.utcOffsetSeconds });
         return data.utcOffsetSeconds;
-      },
-      { ttlMs: UTC_OFFSET_TTL_MS },
-    )
-    .catch(() => undefined);
+      })
+      .finally(() => inflightOffsets.delete(key));
+    inflightOffsets.set(key, pending);
+  }
+  return pending;
 }
 
 /** Today's sunrise, sunset and day length. */

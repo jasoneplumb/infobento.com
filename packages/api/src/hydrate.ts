@@ -180,7 +180,8 @@ export async function hydrateConfig(config: BentoConfig, deps: HydrateDeps): Pro
 function offsetForCity(city: string, deps: HydrateDeps): Promise<number | undefined> {
   return resolveCached<number>(
     deps,
-    `utcoffset:${city.toLowerCase()}`,
+    // Normalized like the /api/box-data route's key, so both agree per city.
+    `utcoffset:${city.trim().replace(/\s+/g, ' ').toLowerCase()}`,
     // Deliberately NOT scaled by the refresh interval: it's location metadata
     // (not content the user expects to rotate) on the rate-limited Nominatim path.
     UTC_OFFSET_TTL_MS,

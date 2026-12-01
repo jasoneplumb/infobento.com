@@ -8,6 +8,8 @@ import {
   fetchSunTimes,
   fetchUvIndex,
   fetchWeather,
+  lookupUtcOffset,
+  OFFSET_LOOKUP_SETTLE_MS,
 } from './api';
 
 function stubFetch(body: unknown, init: ResponseInit = {}): ReturnType<typeof vi.fn> {
@@ -65,5 +67,45 @@ describe('editor box-data helpers (#287)', () => {
     expect(await fetchNextPublicHoliday('')).toBeNull();
     expect(await fetchNextPublicHoliday('GBR')).toBeNull();
     expect(mock).not.toHaveBeenCalled();
+  });
+});
+
+// #310: the preview resolves date offsets per render, including per keystroke.
+describe('lookupUtcOffset', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('sends no request when the render is superseded during the settle wait', async () => {
+    vi.useFakeTimers();
+    const mock = stubFetch({ data: { utcOffsetSeconds: -28800 } });
+    const controller = new AbortController();
+    const result = lookupUtcOffset('Portl', controller.signal);
+    controller.abort();
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.advanceTimersByTimeAsync(OFFSET_LOOKUP_SETTLE_MS);
+    expect(mock).not.toHaveBeenCalled();
+  });
+
+  it('fetches once after the settle wait, then serves spacing variants from cache', async () => {
+    vi.useFakeTimers();
+    const mock = stubFetch({ data: { utcOffsetSeconds: -28800 } });
+    const first = lookupUtcOffset('  Salem,   Oregon ', new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(OFFSET_LOOKUP_SETTLE_MS);
+    await expect(first).resolves.toBe(-28800);
+    await expect(lookupUtcOffset('salem, oregon', new AbortController().signal)).resolves.toBe(
+      -28800,
+    );
+    expect(mock).toHaveBeenCalledTimes(1);
+    expect(String(mock.mock.calls[0]?.[0])).toBe(
+      '/api/box-data/utcoffset?location=Salem%2C+Oregon',
+    );
+  });
+
+  it('does not cache a failed lookup', async () => {
+    const mock = stubFetch({ data: null });
+    await expect(lookupUtcOffset('Atlantis')).resolves.toBeUndefined();
+    await expect(lookupUtcOffset('Atlantis')).resolves.toBeUndefined();
+    expect(mock).toHaveBeenCalledTimes(2);
   });
 });
