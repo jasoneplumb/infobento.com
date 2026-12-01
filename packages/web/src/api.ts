@@ -24,7 +24,7 @@ import type {
 // proxy routes return exactly these). Imported for the local annotations below
 // and re-exported, so the two packages never drift apart.
 import type { QuoteResult, HoroscopeResult, OnThisDayResult, StocksResult } from '@infobento/data';
-import { InMemoryCache, isValidCountryCode } from '@infobento/data';
+import { InMemoryCache, isValidCountryCode, UTC_OFFSET_TTL_MS } from '@infobento/data';
 
 export type { QuoteResult, HoroscopeResult, OnThisDayResult, StocksResult };
 
@@ -87,15 +87,15 @@ export function fetchUtcOffset(location: string): Promise<DateData | null> {
 
 // The preview resolves date-box offsets on every render (#310), so memoize per
 // city: single-flight, failures not stored (the next render retries), and
-// expiring like the server's copy so a DST change is picked up.
-const UTC_OFFSET_TTL_MS = 6 * 60 * 60 * 1000;
+// expiring with the server's copy (shared TTL) so a DST change is picked up.
 const utcOffsetCache = new InMemoryCache();
 
 /** A city's UTC offset in seconds, cached per session; undefined on failure. */
 export function lookupUtcOffset(city: string): Promise<number | undefined> {
   return utcOffsetCache
     .get<number>(
-      `utcoffset:${city.trim().toLowerCase()}`,
+      // Normalized like the route's parseLocation, so spacing variants share a key.
+      `utcoffset:${city.trim().replace(/\s+/g, ' ').toLowerCase()}`,
       async () => {
         const data = await fetchUtcOffset(city);
         if (!data) throw new Error(`no UTC offset for "${city}"`);

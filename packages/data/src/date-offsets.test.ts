@@ -54,7 +54,9 @@ describe('resolveDateOffsets (#166, #168, #310)', () => {
 
   it('leaves a date box untouched with no location anywhere', async () => {
     const box = date('d');
-    const out = await resolveDateOffsets([box], () => Promise.resolve(PST));
+    const lookup = vi.fn(() => Promise.resolve(PST));
+    const out = await resolveDateOffsets([box], lookup);
     expect(out[0]).toBe(box);
+    expect(lookup).not.toHaveBeenCalled();
   });
 });

@@ -41,6 +41,7 @@ import {
   fetchQuote as dataFetchQuote,
   fetchNextPublicHoliday as dataFetchNextPublicHoliday,
   resolveDateOffsets,
+  UTC_OFFSET_TTL_MS,
   type Cache,
   type HoroscopeResult,
   type OnThisDayResult,
@@ -92,10 +93,6 @@ const QUOTE_TTL_MS = 6 * 60 * 60 * 1000;
 // Holidays are stable within a day; re-fetching sooner would return identical
 // data until the holiday passes and the provider's next entry advances.
 export const HOLIDAYS_TTL_MS = 12 * 60 * 60 * 1000;
-// A location's UTC offset is stable across a pull cycle; cache it like sun times.
-// Deliberately NOT scaled by the refresh interval: it's location metadata (not
-// content the user expects to rotate) and sits on the rate-limited Nominatim path.
-export const OFFSET_TTL_MS = 6 * 60 * 60 * 1000;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Floor under the scaled TTLs: the bench/testing cadences (down to a 15 s pull
@@ -184,7 +181,9 @@ function offsetForCity(city: string, deps: HydrateDeps): Promise<number | undefi
   return resolveCached<number>(
     deps,
     `utcoffset:${city.toLowerCase()}`,
-    OFFSET_TTL_MS,
+    // Deliberately NOT scaled by the refresh interval: it's location metadata
+    // (not content the user expects to rotate) on the rate-limited Nominatim path.
+    UTC_OFFSET_TTL_MS,
     `utcoffset "${city}"`,
     () => deps.fetchUtcOffset(city),
   );
@@ -249,7 +248,7 @@ async function hydrateBox(
         ? await resolveCached<SunData>(
             deps,
             `sun:${city.toLowerCase()}`,
-            // Not scaled by the refresh interval (like OFFSET_TTL_MS): sunrise/
+            // Not scaled by the refresh interval (like UTC_OFFSET_TTL_MS): sunrise/
             // sunset are stable within a day, so faster pulls would refetch
             // identical data. Review finding on #194.
             SUN_TTL_MS,

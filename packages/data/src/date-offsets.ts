@@ -10,6 +10,13 @@
 
 import type { BentoBox, DateData } from '@infobento/core';
 
+/**
+ * How long a city's resolved UTC offset may be cached. Stable across a pull
+ * cycle, short enough to pick up a DST change. Shared by device hydration, the
+ * /api/box-data route and the editor's in-browser cache so they cannot drift.
+ */
+export const UTC_OFFSET_TTL_MS = 6 * 60 * 60 * 1000;
+
 /** Resolve a city's offset from UTC in seconds; `undefined` on any failure. */
 export type UtcOffsetLookup = (city: string) => Promise<number | undefined>;
 
@@ -37,7 +44,8 @@ function firstLocatedCity(boxes: readonly BentoBox[]): string | undefined {
  * Device-wide fallback offset for date boxes that carry no location of their
  * own: prefer a weather box's offset (already fetched, zero extra calls), else
  * one lookup from the first located box's city. Undefined when there's no
- * location anywhere.
+ * location anywhere. The weather offset is only as fresh as the weather data
+ * it came with (30 min at hydration; the editor's copy can be older).
  */
 async function deriveSharedOffset(
   boxes: readonly BentoBox[],

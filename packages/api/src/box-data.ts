@@ -19,6 +19,7 @@ import {
   fetchPollen,
   fetchSunTimes,
   fetchUtcOffset,
+  UTC_OFFSET_TTL_MS,
   fetchUvIndex,
   fetchWeather,
   isValidCountryCode,
@@ -28,7 +29,6 @@ import {
   FORECAST3D_TTL_MS,
   FORECAST_TTL_MS,
   HOLIDAYS_TTL_MS,
-  OFFSET_TTL_MS,
   POLLEN_TTL_MS,
   SUN_TTL_MS,
   UV_TTL_MS,
@@ -184,7 +184,7 @@ export function parseBoxDataRequest(type: string, query: Query): BoxDataParseRes
     case 'utcoffset':
       // The date box's timezone (#310): the editor preview needs the same
       // offset device hydration resolves, shaped as core's DateData.
-      return locationOnly(type, OFFSET_TTL_MS, fetchDateData, query);
+      return locationOnly(type, UTC_OFFSET_TTL_MS, fetchDateData, query);
     case 'holidays': {
       const code = (query('country') ?? '').trim().toUpperCase();
       if (!isValidCountryCode(code)) return fail('Invalid or missing country');
