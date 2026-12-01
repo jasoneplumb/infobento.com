@@ -121,9 +121,10 @@ function locationOnly(
 }
 
 /** A location's UTC offset as the date box's `DateData`; null on failure. */
-async function fetchDateData(location: string): Promise<DateData | null> {
-  const offset = await fetchUtcOffset(location);
-  return offset === null ? null : { utcOffsetSeconds: offset };
+function fetchDateData(location: string): Promise<DateData | null> {
+  return fetchUtcOffset(location).then((offset) =>
+    offset === null ? null : { utcOffsetSeconds: offset },
+  );
 }
 
 /**

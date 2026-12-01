@@ -17,7 +17,11 @@ import type { BentoBox, DateData } from '@infobento/core';
  */
 export const UTC_OFFSET_TTL_MS = 6 * 60 * 60 * 1000;
 
-/** Resolve a city's offset from UTC in seconds; `undefined` on any failure. */
+/**
+ * Resolve a city's offset from UTC in seconds; `undefined` on any failure.
+ * Reject only to abandon the whole resolution (e.g. a superseded preview
+ * render): a rejection fails every date box that awaits it, by design.
+ */
 export type UtcOffsetLookup = (city: string) => Promise<number | undefined>;
 
 /** First non-empty city on a location-bearing box, if any — the source for a

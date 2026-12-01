@@ -134,8 +134,6 @@ function renderPreviewNow(containerId: string): void {
   // The signal makes a superseded render skip its uncached lookups entirely.
   resolveDateOffsets(config.boxes, (city) => lookupUtcOffset(city, controller.signal))
     .then((resolved) => {
-      // A newer render superseded this one while the offsets resolved.
-      if (controller.signal.aborted) throw new DOMException('superseded', 'AbortError');
       // Fetch both landscape + portrait PNGs as base64 JSON
       return fetch('/api/preview?scale=1&dual=1', {
         method: 'POST',

@@ -10,6 +10,7 @@ import {
   fetchWeather,
   lookupUtcOffset,
   OFFSET_LOOKUP_SETTLE_MS,
+  _resetUtcOffsetCacheForTesting,
 } from './api';
 
 function stubFetch(body: unknown, init: ResponseInit = {}): ReturnType<typeof vi.fn> {
@@ -74,6 +75,34 @@ describe('editor box-data helpers (#287)', () => {
 describe('lookupUtcOffset', () => {
   afterEach(() => {
     vi.useRealTimers();
+    _resetUtcOffsetCacheForTesting();
+  });
+
+  it('sends no request for an already-aborted signal', async () => {
+    vi.useFakeTimers();
+    const mock = stubFetch({ data: { utcOffsetSeconds: -28800 } });
+    const controller = new AbortController();
+    controller.abort();
+    await expect(lookupUtcOffset('Portland', controller.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    await vi.advanceTimersByTimeAsync(OFFSET_LOOKUP_SETTLE_MS);
+    expect(mock).not.toHaveBeenCalled();
+  });
+
+  it('rejects a caller that aborts while joined to an in-flight request', async () => {
+    let finish: (res: Response) => void = () => undefined;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>((resolve) => (finish = resolve))),
+    );
+    const first = lookupUtcOffset('Bend, Oregon');
+    const controller = new AbortController();
+    const joined = lookupUtcOffset('Bend, Oregon', controller.signal);
+    controller.abort();
+    await expect(joined).rejects.toMatchObject({ name: 'AbortError' });
+    finish(new Response(JSON.stringify({ data: { utcOffsetSeconds: -28800 } })));
+    await expect(first).resolves.toBe(-28800);
   });
 
   it('sends no request when the render is superseded during the settle wait', async () => {
