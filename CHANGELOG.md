@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.40.1] - 2026-11-30
+
+### Fixed
+
+- **The editor preview showed tomorrow's date in the evening (#310, #311).** `/api/preview` renders the config as sent, without hydration, so the Date box had no UTC offset and fell back to the server clock (UTC in production). In US evenings it showed the next day even with a location set. Device pulls were already correct. Hydration's date-offset resolver (own location, then the weather box's offset, then the first located box's city) moved into `@infobento/data`, and the preview now runs the same resolver before each render, through a new `GET /api/box-data/utcoffset` lookup. That lookup uses the existing cache and per-client limits. In the browser, results are cached per city for the shared 6 h TTL. An uncached lookup waits 400 ms first and is skipped when a newer render supersedes it, so typing a location doesn't spend rate-limited lookups on half-typed cities.
+
+### Changed
+
+- **`npm run gate` is the single pre-PR quality gate (#309).** It runs typecheck, lint, format check, tests and build in order, stopping at the first failure. `build` alone never type-checks `packages/web`.
+
 ## [0.40.0] - 2026-11-29
 
 ### Added
