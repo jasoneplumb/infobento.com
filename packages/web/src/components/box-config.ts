@@ -28,8 +28,6 @@ import {
   updateForecast3DEntries,
   updateWeatherData,
   updateSunData,
-  updateDateData,
-  firstLocatedCity,
   updateAQIData,
   updateUVData,
   updatePollenData,
@@ -51,7 +49,6 @@ import {
   fetchUvIndex,
   fetchPollen,
   fetchSunTimes,
-  fetchUtcOffset,
   fetchAirQuality,
   fetchNextPublicHoliday,
 } from '../api';
@@ -108,15 +105,9 @@ function validateDate(): ValidationRule {
 
 const _debounceTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
-/** Drop a box's pending debounced fetch, e.g. when a fetch runs immediately. */
-function cancelDebouncedFetch(boxId: number): void {
+function debouncedFetch(boxId: number, fn: () => Promise<void>, delayMs = 500): void {
   const existing = _debounceTimers.get(boxId);
   if (existing) clearTimeout(existing);
-  _debounceTimers.delete(boxId);
-}
-
-function debouncedFetch(boxId: number, fn: () => Promise<void>, delayMs = 500): void {
-  cancelDebouncedFetch(boxId);
   _debounceTimers.set(
     boxId,
     setTimeout(() => {
@@ -558,40 +549,12 @@ function buildDateForm(box: EditorBox): DocumentFragment {
 
   // Optional location: geocoded server-side at pull time to render the date in
   // the device's local timezone (#168). Blank falls back to another location
-  // box, then the server clock. The preview needs the same offset, or it shows
-  // the server's UTC date (#310): resolve it here with hydration's precedence —
-  // own location, else the first located box (toBentoConfig puts a weather
-  // box's offset ahead of that, as hydration does).
-  const doFetch = async (): Promise<void> => {
-    const own = cfg.city?.trim() ?? '';
-    const lookup = own || firstLocatedCity().trim();
-    const data = lookup ? await fetchUtcOffset(lookup) : null;
-    // Drop a response that a later edit has superseded.
-    if ((cfg.city?.trim() ?? '') !== own) return;
-    // A failed lookup clears rather than keeping the previous city's offset.
-    updateDateData(box.id, data ?? undefined);
-  };
-
-  const cityInput = inputEl('text', cfg.city ?? '', (v) => {
-    updateConfig(box.id, 'city', v);
-    debouncedFetch(box.id, doFetch);
-  });
+  // box, then the server clock.
+  const cityInput = inputEl('text', cfg.city ?? '', (v) => updateConfig(box.id, 'city', v));
   cityInput.placeholder = 'Optional — e.g. Portland, OR';
   frag.appendChild(
-    makeLocationField(
-      cityInput,
-      (city) => {
-        cancelDebouncedFetch(box.id);
-        updateConfig(box.id, 'city', city);
-        void doFetch();
-      },
-      false,
-    ),
+    makeLocationField(cityInput, (city) => updateConfig(box.id, 'city', city), false),
   );
-  // Always re-resolve on build: an offset saved before a DST change (or for a
-  // fallback box whose city has since changed) is stale, and the server caches
-  // the lookup.
-  void doFetch();
 
   // Checkbox for year progress visibility
   const checkboxWrapper = document.createElement('div');

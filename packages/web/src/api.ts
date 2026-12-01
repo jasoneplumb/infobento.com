@@ -24,7 +24,7 @@ import type {
 // proxy routes return exactly these). Imported for the local annotations below
 // and re-exported, so the two packages never drift apart.
 import type { QuoteResult, HoroscopeResult, OnThisDayResult, StocksResult } from '@infobento/data';
-import { isValidCountryCode } from '@infobento/data';
+import { InMemoryCache, isValidCountryCode } from '@infobento/data';
 
 export type { QuoteResult, HoroscopeResult, OnThisDayResult, StocksResult };
 
@@ -83,6 +83,27 @@ export function fetchForecast3D(
 /** The location's current UTC offset, so the date box shows its local date. */
 export function fetchUtcOffset(location: string): Promise<DateData | null> {
   return fetchForLocation<DateData>('utcoffset', location);
+}
+
+// The preview resolves date-box offsets on every render (#310), so memoize per
+// city: single-flight, failures not stored (the next render retries), and
+// expiring like the server's copy so a DST change is picked up.
+const UTC_OFFSET_TTL_MS = 6 * 60 * 60 * 1000;
+const utcOffsetCache = new InMemoryCache();
+
+/** A city's UTC offset in seconds, cached per session; undefined on failure. */
+export function lookupUtcOffset(city: string): Promise<number | undefined> {
+  return utcOffsetCache
+    .get<number>(
+      `utcoffset:${city.trim().toLowerCase()}`,
+      async () => {
+        const data = await fetchUtcOffset(city);
+        if (!data) throw new Error(`no UTC offset for "${city}"`);
+        return data.utcOffsetSeconds;
+      },
+      { ttlMs: UTC_OFFSET_TTL_MS },
+    )
+    .catch(() => undefined);
 }
 
 /** Today's sunrise, sunset and day length. */

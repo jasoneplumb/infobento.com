@@ -7,7 +7,6 @@
 
 import type {
   BentoBoxType,
-  DateData,
   WeatherData,
   ForecastEntry,
   Forecast3DEntry,
@@ -71,8 +70,6 @@ export interface DateConfig {
   /** Optional location so the date renders in the device's local timezone (#168). */
   city?: string;
   showYearProgress?: boolean;
-  /** UTC offset resolved for `city`, so the preview shows the local date (#310). */
-  data?: DateData;
 }
 
 export interface MoonConfig {
@@ -382,23 +379,15 @@ export const FALLBACK_LOCATION = 'London, UK';
 // Most recently set city (from detection, the location button, or typing).
 let lastKnownLocation = '';
 
-/**
- * The first populated location row's city, or '' — the same box a dateless
- * location falls back to at device hydration (api hydrate.ts `firstLocatedCity`).
- */
-export function firstLocatedCity(): string {
+/** The location currently in use: any populated location row, else the last set. */
+export function getKnownLocation(): string {
   for (const box of state.boxes) {
     if (LOCATION_TYPES.has(box.type)) {
       const city = (box.config as { city?: string }).city;
       if (city && city.trim()) return city;
     }
   }
-  return '';
-}
-
-/** The location currently in use: any populated location row, else the last set. */
-export function getKnownLocation(): string {
-  return firstLocatedCity() || lastKnownLocation;
+  return lastKnownLocation;
 }
 
 /** Record a detected/used location so new location rows can default to it. */
@@ -818,19 +807,6 @@ export function updateForecast3DEntries(id: number, entries: Forecast3DEntry[]):
   const box = findBox(id);
   if (!box || box.type !== 'forecast3d') return;
   (box.config as Forecast3DConfig).entries = entries;
-  persist();
-  renderPreview();
-}
-
-/** Set (or clear, with `undefined`) the date box's resolved UTC offset. */
-export function updateDateData(id: number, data: DateData | undefined): void {
-  const box = findBox(id);
-  if (!box || box.type !== 'date') return;
-  const cfg = box.config as DateConfig;
-  // Form rebuilds re-resolve the offset; skip the re-render when nothing changed.
-  if (cfg.data?.utcOffsetSeconds === data?.utcOffsetSeconds) return;
-  if (data) cfg.data = data;
-  else delete cfg.data;
   persist();
   renderPreview();
 }

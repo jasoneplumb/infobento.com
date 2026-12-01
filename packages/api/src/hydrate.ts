@@ -15,7 +15,6 @@ import type {
   BentoConfig,
   BentoBox,
   WeatherData,
-  DateData,
   ForecastEntry,
   Forecast3DEntry,
   SunData,
@@ -41,6 +40,7 @@ import {
   fetchOnThisDay as dataFetchOnThisDay,
   fetchQuote as dataFetchQuote,
   fetchNextPublicHoliday as dataFetchNextPublicHoliday,
+  resolveDateOffsets,
   type Cache,
   type HoroscopeResult,
   type OnThisDayResult,
@@ -173,27 +173,10 @@ function resolveCached<T>(
 export async function hydrateConfig(config: BentoConfig, deps: HydrateDeps): Promise<BentoConfig> {
   const ttlOf = (baseTtlMs: number): number => effectiveTtlMs(baseTtlMs, config.refreshesPerDay);
   const boxes = await Promise.all(config.boxes.map((box) => hydrateBox(box, deps, ttlOf)));
-  return { ...config, boxes: await resolveDateOffsets(boxes, deps) };
-}
-
-/** First non-empty city on a location-bearing box, if any — the source for a
- *  date box's timezone when there's no weather box to piggyback on. */
-function firstLocatedCity(boxes: readonly BentoBox[]): string | undefined {
-  for (const box of boxes) {
-    if (
-      box.type === 'weather' ||
-      box.type === 'forecast' ||
-      box.type === 'forecast3d' ||
-      box.type === 'sun' ||
-      box.type === 'aqi' ||
-      box.type === 'uv' ||
-      box.type === 'pollen'
-    ) {
-      const city = box.config?.city.trim();
-      if (city) return city;
-    }
-  }
-  return undefined;
+  return {
+    ...config,
+    boxes: await resolveDateOffsets(boxes, (city) => offsetForCity(city, deps)),
+  };
 }
 
 /** Resolve a city's UTC offset through the shared cache (undefined on failure). */
@@ -204,62 +187,6 @@ function offsetForCity(city: string, deps: HydrateDeps): Promise<number | undefi
     OFFSET_TTL_MS,
     `utcoffset "${city}"`,
     () => deps.fetchUtcOffset(city),
-  );
-}
-
-/**
- * Device-wide fallback offset for date boxes that carry no location of their
- * own: prefer a hydrated weather box's offset (already fetched, zero extra
- * calls), else one lookup from the first located box's city. Undefined when
- * there's no location anywhere.
- */
-async function deriveSharedOffset(
-  boxes: readonly BentoBox[],
-  deps: HydrateDeps,
-): Promise<number | undefined> {
-  for (const box of boxes) {
-    if (box.type === 'weather' && box.config?.data?.utcOffsetSeconds !== undefined) {
-      return box.config.data.utcOffsetSeconds;
-    }
-  }
-  const city = firstLocatedCity(boxes);
-  return city ? offsetForCity(city, deps) : undefined;
-}
-
-/**
- * Give every date box the UTC offset it should render in so it shows the *local*
- * date, not the server's UTC clock (issues #166, #168). Precedence per box:
- * its own configured location → a device-wide fallback (weather box, else first
- * located box) → left untouched, where the renderer falls back to server time.
- */
-async function resolveDateOffsets(
-  boxes: readonly BentoBox[],
-  deps: HydrateDeps,
-): Promise<BentoBox[]> {
-  if (!boxes.some((box) => box.type === 'date')) return [...boxes];
-
-  // The shared fallback is resolved at most once, and only if some date box
-  // actually needs it (i.e. has no location of its own).
-  let shared: number | undefined;
-  let sharedDone = false;
-  const sharedOffset = async (): Promise<number | undefined> => {
-    if (!sharedDone) {
-      shared = await deriveSharedOffset(boxes, deps);
-      sharedDone = true;
-    }
-    return shared;
-  };
-
-  return Promise.all(
-    boxes.map(async (box) => {
-      if (box.type !== 'date') return box;
-      const ownCity = box.config?.city?.trim();
-      let offset = ownCity ? await offsetForCity(ownCity, deps) : undefined;
-      offset ??= await sharedOffset();
-      if (offset === undefined) return box;
-      const data: DateData = { utcOffsetSeconds: offset };
-      return { ...box, config: { ...(box.config ?? { type: 'date' }), data } };
-    }),
   );
 }
 

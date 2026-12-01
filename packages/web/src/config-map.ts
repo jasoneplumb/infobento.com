@@ -120,7 +120,6 @@ export function toBentoBox(editor: EditorBox): BentoBox {
         config: {
           type: 'date',
           ...(city ? { city } : {}),
-          ...(c.data ? { data: c.data } : {}),
           ...(c.showYearProgress !== undefined ? { showYearProgress: c.showYearProgress } : {}),
         },
       };
@@ -234,31 +233,6 @@ const TARGET_PROFILE: DeviceProfilePreset =
   DEVICE_PROFILES.find((p) => p.id === DEFAULT_PROFILE_ID) ?? DEVICE_PROFILES[0];
 
 /**
- * Mirror device hydration's date-offset precedence (api hydrate.ts
- * `resolveDateOffsets`) so the preview shows the local date the device will
- * (#310). A date box with its own location keeps the offset its form resolved
- * for it. One without takes a weather box's offset first; otherwise it keeps
- * the offset its form resolved for the first located box's city. With no
- * offset at all the renderer falls back to the server clock, as on the device.
- */
-function withDateOffsets(boxes: readonly BentoBox[]): BentoBox[] {
-  let shared: number | undefined;
-  for (const box of boxes) {
-    if (box.type === 'weather' && box.config?.data?.utcOffsetSeconds !== undefined) {
-      shared = box.config.data.utcOffsetSeconds;
-      break;
-    }
-  }
-  if (shared === undefined) return [...boxes];
-  const data = { utcOffsetSeconds: shared };
-  return boxes.map((box) =>
-    box.type === 'date' && !box.config?.city
-      ? { ...box, config: { ...(box.config ?? { type: 'date' as const }), data } }
-      : box,
-  );
-}
-
-/**
  * Build a full core BentoConfig from the current editor boxes + style state.
  * `profile` sets width/height; it defaults to the device target, and only the
  * editor preview overrides it with the simulator's profile.
@@ -268,7 +242,7 @@ export function toBentoConfig(
   profile: DeviceProfilePreset = TARGET_PROFILE,
 ): BentoConfig {
   return {
-    boxes: withDateOffsets(boxes.map(toBentoBox)),
+    boxes: boxes.map(toBentoBox),
     refreshesPerDay: getRefreshesPerDay(),
     showHeaders: getShowHeaders(),
     fontSize: getFontSize(),
@@ -361,7 +335,6 @@ export function fromBentoBox(box: BentoBox): ExportBox {
       config = {
         city: str(cfg?.['city']),
         showYearProgress: cfg?.['showYearProgress'] as boolean | undefined,
-        data: cfg?.['data'],
       } as DateConfig;
       break;
     case 'moon':
