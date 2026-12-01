@@ -127,7 +127,7 @@ describe('toBentoConfig (export = drop-in device config)', () => {
   });
 
   // #310: without an offset the preview rendered the server's UTC date.
-  it('date box: carries its own resolved offset, else the weather box offset', () => {
+  it('date box: offset precedence mirrors hydration (own, weather, first located)', () => {
     const MST = -7 * 3600;
     const PST = -8 * 3600;
     const own = toBentoConfig([
@@ -164,11 +164,29 @@ describe('toBentoConfig (export = drop-in device config)', () => {
     ]);
     expect(fallback.boxes[0]?.config).toMatchObject({ data: { utcOffsetSeconds: PST } });
 
-    // A cleared location must not keep sending the old city's offset.
-    const cleared = toBentoConfig([
+    // Without a weather box, a location-less date box keeps the offset its
+    // form resolved for the first located box's city.
+    const firstLocated = toBentoConfig([
       { id: 1, type: 'date', label: 'Date', config: { data: { utcOffsetSeconds: PST } } },
+      { id: 2, type: 'sun', label: 'Sun', config: { city: 'Portland' } },
     ]);
-    expect((cleared.boxes[0]?.config as { data?: unknown }).data).toBeUndefined();
+    expect(firstLocated.boxes[0]?.config).toMatchObject({ data: { utcOffsetSeconds: PST } });
+
+    // A date box with its own location never borrows the weather box's offset,
+    // even before its own lookup has resolved.
+    const pending = toBentoConfig([
+      { id: 1, type: 'date', label: 'Date', config: { city: 'Portland' } },
+      {
+        id: 2,
+        type: 'weather',
+        label: 'Weather',
+        config: {
+          city: 'Denver',
+          data: { temperature: 1, condition: 'Clear', high: 2, low: 0, utcOffsetSeconds: MST },
+        },
+      },
+    ]);
+    expect((pending.boxes[0]?.config as { data?: unknown }).data).toBeUndefined();
   });
 
   it('date box: showYearProgress round-trips through toBentoConfig/fromBentoConfig', () => {

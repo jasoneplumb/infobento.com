@@ -120,7 +120,7 @@ export function toBentoBox(editor: EditorBox): BentoBox {
         config: {
           type: 'date',
           ...(city ? { city } : {}),
-          ...(city && c.data ? { data: c.data } : {}),
+          ...(c.data ? { data: c.data } : {}),
           ...(c.showYearProgress !== undefined ? { showYearProgress: c.showYearProgress } : {}),
         },
       };
@@ -234,10 +234,12 @@ const TARGET_PROFILE: DeviceProfilePreset =
   DEVICE_PROFILES.find((p) => p.id === DEFAULT_PROFILE_ID) ?? DEVICE_PROFILES[0];
 
 /**
- * Give a date box with no offset of its own the weather box's, mirroring the
- * fallback device hydration applies (api hydrate.ts `resolveDateOffsets`), so
- * the preview shows the same local date the device will (#310). Without any
- * offset the renderer falls back to the server clock, as on the device.
+ * Mirror device hydration's date-offset precedence (api hydrate.ts
+ * `resolveDateOffsets`) so the preview shows the local date the device will
+ * (#310). A date box with its own location keeps the offset its form resolved
+ * for it. One without takes a weather box's offset first; otherwise it keeps
+ * the offset its form resolved for the first located box's city. With no
+ * offset at all the renderer falls back to the server clock, as on the device.
  */
 function withDateOffsets(boxes: readonly BentoBox[]): BentoBox[] {
   let shared: number | undefined;
@@ -250,7 +252,7 @@ function withDateOffsets(boxes: readonly BentoBox[]): BentoBox[] {
   if (shared === undefined) return [...boxes];
   const data = { utcOffsetSeconds: shared };
   return boxes.map((box) =>
-    box.type === 'date' && box.config?.data === undefined
+    box.type === 'date' && !box.config?.city
       ? { ...box, config: { ...(box.config ?? { type: 'date' as const }), data } }
       : box,
   );

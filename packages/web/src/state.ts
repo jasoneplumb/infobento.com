@@ -382,15 +382,23 @@ export const FALLBACK_LOCATION = 'London, UK';
 // Most recently set city (from detection, the location button, or typing).
 let lastKnownLocation = '';
 
-/** The location currently in use: any populated location row, else the last set. */
-export function getKnownLocation(): string {
+/**
+ * The first populated location row's city, or '' — the same box a dateless
+ * location falls back to at device hydration (api hydrate.ts `firstLocatedCity`).
+ */
+export function firstLocatedCity(): string {
   for (const box of state.boxes) {
     if (LOCATION_TYPES.has(box.type)) {
       const city = (box.config as { city?: string }).city;
       if (city && city.trim()) return city;
     }
   }
-  return lastKnownLocation;
+  return '';
+}
+
+/** The location currently in use: any populated location row, else the last set. */
+export function getKnownLocation(): string {
+  return firstLocatedCity() || lastKnownLocation;
 }
 
 /** Record a detected/used location so new location rows can default to it. */
