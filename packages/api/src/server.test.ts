@@ -308,7 +308,7 @@ describe('device-pull with a pair code instead of a Device ID (#281)', () => {
   function headerMap(res: Response): Record<string, string> {
     const map: Record<string, string> = {};
     res.headers.forEach((value, name) => {
-      map[name] = value;
+      if (name !== 'date') map[name] = value; // dynamic; differs between two requests
     });
     return map;
   }

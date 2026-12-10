@@ -26,6 +26,8 @@ describe('isPairCodeShaped', () => {
 
   it('accepts a pair code typed in lower case', () => {
     expect(isPairCodeShaped('rj8m3q')).toBe(true);
+    // 'ß' is one char but uppercases to 'SS': a 7-char result is not a pair code
+    expect(isPairCodeShaped('RJ8ß3Q')).toBe(false);
   });
 
   it('rejects a real device id (UUID)', () => {

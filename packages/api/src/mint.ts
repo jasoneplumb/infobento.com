@@ -44,6 +44,8 @@ export function isPairCodeShaped(value: string): boolean {
   // alphabet character can change the meaning of a character class.
   if (value.length !== PAIR_CODE_LENGTH) return false;
   const upper = value.toUpperCase();
+  // Uppercasing can change the length ('ß' becomes 'SS'), so re-check it.
+  if (upper.length !== PAIR_CODE_LENGTH) return false;
   for (let i = 0; i < upper.length; i++) {
     if (!PAIR_CODE_SYMBOLS.has(upper.charAt(i))) return false;
   }

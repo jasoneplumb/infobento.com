@@ -284,6 +284,7 @@ void clearConfig() {
   g_prefs.begin(NVS_NAMESPACE, false);
   g_prefs.clear();  // wipe the whole namespace so the device boots pristine
   g_prefs.end();
+  memset(g_lastModified, 0, sizeof(g_lastModified));  // else the same id re-provisioned gets a 304 with no cached frames
   g_wrongCodeShown = false;  // belongs to the old Device ID; never carry it past a reset
   LittleFS.remove(ORIENT_FILE);  // the cached frames belonged to the old device
 }
@@ -437,7 +438,7 @@ bool isUuidShaped(const String& s) {
   if (s.length() != 36) return false;
   for (unsigned i = 0; i < 36; i++) {
     char c = s[i];
-    if (i == 8 || i == 13 || i == 18 || i == 23) { if (c != '-') return false; }
+    if (i == 8u || i == 13u || i == 18u || i == 23u) { if (c != '-') return false; }
     else if (!isxdigit((unsigned char)c)) return false;
   }
   return true;
