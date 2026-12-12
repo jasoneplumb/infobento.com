@@ -50,11 +50,13 @@
 #define EPD_W 800
 #define EPD_H 480
 #define IB_FRAME_LEN (EPD_W * EPD_H / 4)  // 96000
-// Slow-motion refresh: run each of the gray waveform's 7 states as its own
-// refresh pass, starting a new one every IB_STEP_INTERVAL_MS, so you can see
-// each step. A full draw then takes about 7 s instead of about 4.5 s.
-// 0 = original single-pass refresh.
-#define IB_STEP_INTERVAL_MS 1000
+// Shade-progressive refresh: one clear, then one short darken pass per shade.
+// Pass 1 plays the stock gray waveform on a blank frame: the only full refresh
+// (~4.5 s, the one flash). Passes 2-4 only push pixels toward black: pass 2 every
+// pixel of light gray or darker, pass 3 dark gray or darker, pass 4 black, each for
+// SHADE_STEP_FRAMES frames. A pixel only darkens, and the darkest shade lands last.
+// IB_SHADE_PAUSE_MS is the pause before each darken pass. 0 = original single pass.
+#define IB_SHADE_PAUSE_MS 3000
 // Declared on every /frames pull as X-Panel, so the server renders to this
 // panel's size rather than the config's width/height (#288).
 #define IB_STR2(x) #x
@@ -138,6 +140,21 @@ static const uint8_t LUT_KK_GRAY[] = {
   0x50,0x02,0x02,0x0A,0x0A,0x01, 0x10,0x0A,0x11,0x06,0x07,0x01,
   0x10,0x02,0x01,0x02,0x01,0x01 };
 static const uint8_t CMD_USER_GRAY[] = { 0x17,0x3F,0x3F,0x07,0x06,0x12 };
+#define GRAY_LUT_LEN sizeof(LUT_WW_GRAY)  // 7 states x 6 bytes
+static_assert(sizeof(LUT_VCOM_GRAY) == GRAY_LUT_LEN && sizeof(LUT_KW_GRAY) == GRAY_LUT_LEN &&
+              sizeof(LUT_WK_GRAY) == GRAY_LUT_LEN && sizeof(LUT_KK_GRAY) == GRAY_LUT_LEN,
+              "gray LUTs must share one length");
+static_assert(sizeof(LUT_WW_GRAY) % 6 == 0, "gray LUT must be whole 6-byte states");
+// Frames of black drive in each darken pass: light gray, then dark gray, then
+// black. A pixel's shade is the sum of the steps it gets (light gray 1, dark gray
+// 1+2, black 1+2+3). Tune on the bench.
+static constexpr uint8_t SHADE_STEP_FRAMES[] = { 6, 8, 16 };
+// A zero-frame darken state is all-zero phase times with a drive select: the
+// controller's behaviour there is undefined, so reject it at compile time. The
+// entry count must match the shades above white (light gray, dark gray, black).
+static_assert(sizeof(SHADE_STEP_FRAMES) == 3, "one darken step per shade above white");
+static_assert(SHADE_STEP_FRAMES[0] > 0 && SHADE_STEP_FRAMES[1] > 0 && SHADE_STEP_FRAMES[2] > 0,
+              "every darken step needs at least one frame");
 
 // Returns false if the panel was still BUSY at the timeout.
 bool checkBusy(uint16_t timeoutMs = 10000) {
@@ -176,39 +193,61 @@ void initGrayMode() {
   writeCommand(0x61); writeData(EPD_W>>8); writeData(EPD_W&0xFF); writeData(EPD_H>>8); writeData(EPD_H&0xFF);
 }
 
-// Each gray LUT is LUT_STATES waveform states of 6 bytes:
-//   [level-select, TP_A, TP_B, TP_C, TP_D, repeat]   (TP_* in frames; 0 = skip)
-// loadGrayLUTs(LUT_ALL_STATES) loads the full waveform (one-pass refresh).
-// loadGrayLUTs(s) puts state s alone in slot 0 and zeroes the remaining slots,
-// so one 0x12 refresh plays exactly that state. Slot 0 matters: the controller
-// stops at the first empty state, so leaving state s in its own slot behind
-// zeroed ones plays nothing. (On the bench only state 0, the inverse "clear"
-// phase, ran, which left the image inverted.) Playing every state in order
-// gives the same total drive as the one-pass waveform, with pauses in between.
-#define LUT_STATE_BYTES 6
-#define LUT_STATES (sizeof(LUT_WW_GRAY) / LUT_STATE_BYTES)  // 7
-#define LUT_ALL_STATES (-1)
-static_assert(sizeof(LUT_VCOM_GRAY) == sizeof(LUT_WW_GRAY) && sizeof(LUT_KW_GRAY) == sizeof(LUT_WW_GRAY) &&
-              sizeof(LUT_WK_GRAY) == sizeof(LUT_WW_GRAY) && sizeof(LUT_KK_GRAY) == sizeof(LUT_WW_GRAY),
-              "gray LUTs must share one state count");
-static_assert(sizeof(LUT_WW_GRAY) % LUT_STATE_BYTES == 0, "gray LUT must be whole 6-byte states");
-void writeLUTState(uint8_t c, const uint8_t* l, uint16_t n, int state) {
+void writeLUT(uint8_t c, const uint8_t* l) {
   writeCommand(c);
-  if (state == LUT_ALL_STATES) { for (uint16_t i = 0; i < n; i++) writeData(l[i]); return; }
-  const uint8_t* st = l + (uint16_t)state * LUT_STATE_BYTES;
-  for (uint16_t i = 0; i < n; i++) writeData(i < LUT_STATE_BYTES ? st[i] : 0x00);
+  for (uint16_t i = 0; i < GRAY_LUT_LEN; i++) writeData(l[i]);
 }
-// Returns false on a bad state or a BUSY timeout between LUT writes.
-bool loadGrayLUTs(int state) {
-  if (state != LUT_ALL_STATES && (state < 0 || state >= (int)LUT_STATES)) return false;
-  writeLUTState(0x20, LUT_VCOM_GRAY, sizeof(LUT_VCOM_GRAY), state); if (!checkBusy()) return false;
-  writeLUTState(0x21, LUT_WW_GRAY, sizeof(LUT_WW_GRAY), state); if (!checkBusy()) return false;
-  writeLUTState(0x22, LUT_KW_GRAY, sizeof(LUT_KW_GRAY), state); if (!checkBusy()) return false;
-  writeLUTState(0x23, LUT_WK_GRAY, sizeof(LUT_WK_GRAY), state);
-  writeLUTState(0x24, LUT_KK_GRAY, sizeof(LUT_KK_GRAY), state);
-  return true;
+// Returns false on a BUSY timeout after any LUT write.
+bool loadGrayLUTs() {
+  writeLUT(0x20, LUT_VCOM_GRAY); if (!checkBusy()) return false;
+  writeLUT(0x21, LUT_WW_GRAY); if (!checkBusy()) return false;
+  writeLUT(0x22, LUT_KW_GRAY); if (!checkBusy()) return false;
+  writeLUT(0x23, LUT_WK_GRAY); if (!checkBusy()) return false;
+  writeLUT(0x24, LUT_KK_GRAY); return checkBusy();
 }
-void uploadFrame(const uint8_t* fb) {
+
+// Darken waveform: one state in the stock 6-byte format
+//   [level-select, TP_A, TP_B, TP_C, TP_D, repeat]   (TP_* in frames; 0 = skip)
+// with the rest of the LUT zeroed (the controller stops at the first empty
+// state, so state 0 must carry it; #307 found this on the bench). The select byte
+// holds two bits per phase (A..D): 01 = drive toward black, 00 = hold. 0x55 sets
+// all four phases to drive, which is not the stock KK pattern (its last state is
+// 0x10, phase C only); only TP_A is non-zero here, so the other phases last 0
+// frames and the bit order does not matter. Untested on the panel: if pass 2
+// lightens pixels instead of darkening them, this constant is the one to change.
+#define LUT_DRIVE_BLACK 0x55
+#define LUT_HOLD 0x00
+void writeDarkenLUT(uint8_t c, uint8_t select, uint8_t frames) {
+  writeCommand(c);
+  for (uint16_t i = 0; i < GRAY_LUT_LEN; i++) {
+    uint8_t d = 0x00;
+    if (i == 0) d = select;
+    else if (i == 1) d = frames;  // TP_A
+    else if (i == 5) d = 0x01;    // repeat: 1, as in the stock states, so TP_A is the whole drive time
+    writeData(d);
+  }
+}
+// Only the KK slot (level 3) drives; the WW, KW and WK slots and VCOM hold for
+// the same time. Returns false on a BUSY timeout after any LUT write.
+bool loadDarkenLUTs(uint8_t frames) {
+  writeDarkenLUT(0x20, LUT_HOLD, frames); if (!checkBusy()) return false;
+  writeDarkenLUT(0x21, LUT_HOLD, frames); if (!checkBusy()) return false;
+  writeDarkenLUT(0x22, LUT_HOLD, frames); if (!checkBusy()) return false;
+  writeDarkenLUT(0x23, LUT_HOLD, frames); if (!checkBusy()) return false;
+  writeDarkenLUT(0x24, LUT_DRIVE_BLACK, frames); return checkBusy();
+}
+
+// Gray levels: 0 = white, 1 = light gray, 2 = dark gray, 3 = black.
+#define GRAY_WHITE 0
+#define GRAY_BLACK 3
+// What uploadFrame sends for each pixel, given its renderer level.
+#define UPLOAD_LEVELS 0xFF  // its own level: the single-pass refresh
+// Any other value is a mask threshold: a pixel at that level or darker goes to
+// the KK slot (GRAY_BLACK), the rest to WW (GRAY_WHITE). A threshold above
+// GRAY_BLACK gives a blank frame.
+#define UPLOAD_BLANK (GRAY_BLACK + 1)
+// fb is the panel canvas, already NOT-ed by drawFrame.
+void uploadFrame(const uint8_t* fb, uint8_t threshold) {
   const uint32_t bpr = EPD_W / 4;
   for (uint8_t plane = 0; plane < 2; plane++) {
     writeCommand(plane == 0 ? 0x10 : 0x13);
@@ -220,7 +259,8 @@ void uploadFrame(const uint8_t* fb) {
         for (uint8_t b = 0; b < 8; b++) {
           uint16_t px = c8*8 + b;
           uint8_t sh = (3 - (px & 3)) * 2;
-          uint8_t gray = 3 - ((rp[px/4] >> sh) & 0x03);
+          uint8_t gray = 3 - ((rp[px/4] >> sh) & 0x03);  // undoes drawFrame's NOT: the renderer's level
+          if (threshold != UPLOAD_LEVELS) gray = (gray >= threshold) ? GRAY_BLACK : GRAY_WHITE;
           uint8_t want = (plane == 0) ? (gray & 0x01) : (gray & 0x02);
           if (want) out |= (0x80 >> b);
         }
@@ -231,26 +271,39 @@ void uploadFrame(const uint8_t* fb) {
   }
 }
 bool refreshDisplay() { writeCommand(0x12); delay(100); return checkBusy(); }
-// Wait for BUSY low before power-off too: an aborted stepped refresh can get here mid-waveform.
+// Wait for BUSY low before power-off too: an aborted refresh can get here mid-waveform.
 void sleepDisplay() { checkBusy(); writeCommand(0x02); checkBusy(); writeCommand(0x07); writeData(0xA5); }
 
-#if IB_STEP_INTERVAL_MS > 0
-// Run the gray waveform one state at a time, starting a new state every
-// IB_STEP_INTERVAL_MS. This works because the panel holds the RAM planes between
-// refreshes (0x50 N2OCP = 0, so new data is never copied to old), so each pass
-// looks up the same old->new transition.
-void refreshStepped() {
-  for (int s = 0; s < (int)LUT_STATES; s++) {
-    unsigned long stepStart = millis();
-    if (!loadGrayLUTs(s) || !refreshDisplay()) {  // never reload LUTs or re-trigger 0x12 on a busy panel
-      Serial.printf("[IB] WARN: step %d/%d BUSY timeout -> abort stepped refresh\n", s + 1, (int)LUT_STATES);
+#if IB_SHADE_PAUSE_MS > 0
+// Pass 1: the stock waveform on a blank frame, the one clear. Passes 2-4: the
+// darken waveform on a mask of light gray or darker, dark gray or darker, then
+// black. Stops at the first BUSY timeout: never reload LUTs or re-trigger 0x12
+// on a busy panel.
+void refreshByShade() {
+  const int passes = GRAY_BLACK - GRAY_WHITE + 1;  // 4
+  if (!loadGrayLUTs()) {
+    Serial.println("[IB] WARN: LUT load BUSY timeout -> abort shade refresh");
+    return;
+  }
+  uploadFrame(g_fb, UPLOAD_BLANK);
+  if (!refreshDisplay()) {
+    Serial.printf("[IB] WARN: shade pass 1/%d BUSY timeout -> abort shade refresh\n", passes);
+    return;
+  }
+  Serial.printf("[IB] shade pass 1/%d (clear)\n", passes);
+  for (int shade = GRAY_WHITE + 1; shade <= GRAY_BLACK; shade++) {
+    const int pass = shade - GRAY_WHITE + 1;
+    delay(IB_SHADE_PAUSE_MS);
+    if (!loadDarkenLUTs(SHADE_STEP_FRAMES[shade - GRAY_WHITE - 1])) {
+      Serial.printf("[IB] WARN: shade pass %d/%d LUT BUSY timeout -> abort shade refresh\n", pass, passes);
       return;
     }
-    Serial.printf("[IB] waveform step %d/%d\n", s + 1, (int)LUT_STATES);
-    if (s + 1 < (int)LUT_STATES) {
-      unsigned long spent = millis() - stepStart;
-      if (spent < IB_STEP_INTERVAL_MS) delay(IB_STEP_INTERVAL_MS - spent);
+    uploadFrame(g_fb, (uint8_t)shade);
+    if (!refreshDisplay()) {
+      Serial.printf("[IB] WARN: shade pass %d/%d BUSY timeout -> abort shade refresh\n", pass, passes);
+      return;
     }
+    Serial.printf("[IB] shade pass %d/%d\n", pass, passes);
   }
 }
 #endif
@@ -260,13 +313,15 @@ void drawFrame() {
   for (uint32_t i = 0; i < IB_FRAME_LEN; i++) g_fb[i] = ~g_fb[i];
   unsigned long t0 = millis();
   initGrayMode();
-#if IB_STEP_INTERVAL_MS > 0
-  uploadFrame(g_fb);
-  refreshStepped();
+#if IB_SHADE_PAUSE_MS > 0
+  refreshByShade();
 #else
-  loadGrayLUTs(LUT_ALL_STATES);  // original order: LUTs, then RAM, then refresh
-  uploadFrame(g_fb);
-  refreshDisplay();
+  if (loadGrayLUTs()) {  // original order: LUTs, then RAM, then refresh
+    uploadFrame(g_fb, UPLOAD_LEVELS);
+    refreshDisplay();
+  } else {
+    Serial.println("[IB] WARN: LUT load BUSY timeout -> skip refresh");
+  }
 #endif
   sleepDisplay();
   Serial.printf("[IB] drew frame in %lu ms\n", millis() - t0);
