@@ -63,7 +63,7 @@
     "husky": "^9.1.0",
     "lint-staged": "^15.4.0",
     "pdfkit": "^0.21.0",
-    "prettier": "^3.10.1",
+    "prettier": "^3.10.2",
     "qrcode-generator": "^1.4.4",
     "tsx": "^4.23.15",
     "typescript": "^5.8.3",
