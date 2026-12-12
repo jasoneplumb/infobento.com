@@ -144,6 +144,7 @@ static const uint8_t CMD_USER_GRAY[] = { 0x17,0x3F,0x3F,0x07,0x06,0x12 };
 static_assert(sizeof(LUT_VCOM_GRAY) == GRAY_LUT_LEN && sizeof(LUT_KW_GRAY) == GRAY_LUT_LEN &&
               sizeof(LUT_WK_GRAY) == GRAY_LUT_LEN && sizeof(LUT_KK_GRAY) == GRAY_LUT_LEN,
               "gray LUTs must share one length");
+static_assert(sizeof(LUT_WW_GRAY) % 6 == 0, "gray LUT must be whole 6-byte states");
 // Frames of black drive in each darken pass: light gray, then dark gray, then
 // black. A pixel's shade is the sum of the steps it gets (light gray 1, dark gray
 // 1+2, black 1+2+3). Tune on the bench.
@@ -222,7 +223,7 @@ void writeDarkenLUT(uint8_t c, uint8_t select, uint8_t frames) {
     uint8_t d = 0x00;
     if (i == 0) d = select;
     else if (i == 1) d = frames;  // TP_A
-    else if (i == 5) d = 0x01;    // repeat
+    else if (i == 5) d = 0x01;    // repeat: 1, as in the stock states, so TP_A is the whole drive time
     writeData(d);
   }
 }
@@ -244,6 +245,7 @@ bool loadDarkenLUTs(uint8_t frames) {
 // Any other value is a mask threshold: a pixel at that level or darker goes to
 // the KK slot (GRAY_BLACK), the rest to WW (GRAY_WHITE). A threshold above
 // GRAY_BLACK gives a blank frame.
+#define UPLOAD_BLANK (GRAY_BLACK + 1)
 // fb is the panel canvas, already NOT-ed by drawFrame.
 void uploadFrame(const uint8_t* fb, uint8_t threshold) {
   const uint32_t bpr = EPD_W / 4;
@@ -283,7 +285,7 @@ void refreshByShade() {
     Serial.println("[IB] WARN: LUT load BUSY timeout -> abort shade refresh");
     return;
   }
-  uploadFrame(g_fb, GRAY_BLACK + 1);
+  uploadFrame(g_fb, UPLOAD_BLANK);
   if (!refreshDisplay()) {
     Serial.printf("[IB] WARN: shade pass 1/%d BUSY timeout -> abort shade refresh\n", passes);
     return;
