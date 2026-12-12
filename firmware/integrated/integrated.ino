@@ -9,9 +9,10 @@
 //
 // Boot flow (setup()):
 //   not configured (no deviceid/ssid)  -> draw setup screen, AP mode + portal
-//   configured, cold/timer wake        -> Wi-Fi -> GET /frames -> draw -> sleep
-//                                         (422 = Device ID is the sticker's pair
-//                                          code -> draw wrong-code screen, #281)
+//   configured, cold/timer wake        -> Wi-Fi -> GET /frames (X-Panel) -> draw -> sleep
+//                                         (422 pair_code_not_device_id = Device ID is the
+//                                          sticker's pair code -> draw wrong-code screen, #281;
+//                                          422 unsupported_panel -> keep last frame, #288)
 //   configured, green tap wake          -> flip cached orientation, radio off
 //   configured, green held 5s           -> Wi-Fi -> unconditional GET /frames -> draw (#280)
 //   configured, white-combo wake        -> factory reset (draw screen, wipe NVS)
@@ -54,6 +55,11 @@
 // each step. A full draw then takes about 7 s instead of about 4.5 s.
 // 0 = original single-pass refresh.
 #define IB_STEP_INTERVAL_MS 1000
+// Declared on every /frames pull as X-Panel, so the server renders to this
+// panel's size rather than the config's width/height (#288).
+#define IB_STR2(x) #x
+#define IB_STR(x) IB_STR2(x)
+#define IB_PANEL IB_STR(EPD_W) "x" IB_STR(EPD_H)  // "800x480"
 
 #define GREEN_BTN_GPIO 3    // tap: orientation flip / 5s hold: pull now (dashboard); reset-screen flip (AP)
 #define WHITE_BTN_R_GPIO 4  // right white — the only ext1 wake-capable white button
@@ -79,6 +85,7 @@ static const char* DEFAULT_SERVER = "https://www.infobento.com";
 
 // ----- persisted across deep sleep (RTC slow memory) -----
 RTC_DATA_ATTR char g_lastModified[48] = {0};
+RTC_DATA_ATTR char g_etag[48] = {0};  // size-scoped validator; preferred over Last-Modified
 RTC_DATA_ATTR uint32_t g_bootCount = 0;
 RTC_DATA_ATTR uint32_t g_sleepSeconds = 0;
 RTC_DATA_ATTR uint8_t g_orientation = ORIENT_LANDSCAPE;
@@ -408,25 +415,36 @@ void pullFrames(bool unconditional = false) {
 
   HTTPClient http;
   http.begin(*client, url);
-  const char* collect[] = { "Last-Modified", "X-Refresh-Interval", "X-Frame-Landscape-Bytes", "X-Frame-Portrait-Bytes" };
-  http.collectHeaders(collect, 4);
+  const char* collect[] = { "Last-Modified", "ETag", "X-Refresh-Interval", "X-Frame-Landscape-Bytes", "X-Frame-Portrait-Bytes" };
+  http.collectHeaders(collect, 5);
+  http.addHeader("X-Panel", IB_PANEL);
+  // Both validators: a server that issues ETags compares If-None-Match (which
+  // also encodes the panel size); an older one falls back to If-Modified-Since.
   if (!unconditional && g_lastModified[0]) http.addHeader("If-Modified-Since", g_lastModified);
+  if (!unconditional && g_etag[0]) http.addHeader("If-None-Match", g_etag);
+  Serial.printf("[IB] X-Panel: %s\n", IB_PANEL);
   int code = http.GET();
   Serial.printf("[IB] GET /frames -> %d\n", code);
   adoptRefreshInterval(http);
 
   if (code == 304) { Serial.println("[IB] 304 -> keep cached frames"); http.end(); return; }
   if (code == 422) {
-    // The server's answer to a pair-code-shaped id (#281): this device was set up
-    // with the sticker's pair code instead of its Device ID, so no pull will ever
-    // succeed. Say so on the panel instead of silently keeping the setup screen.
-    // Drawn once, then left on the panel across deep-sleep wakes (g_wrongCodeShown);
-    // a 5 s hold redraws it, since that asked for visible feedback. The 422 also
-    // carries X-Refresh-Interval (a day), adopted above, so retries back off.
-    Serial.println("[IB] 422 -> Device ID is a pair code -> wrong-code screen");
+    // A 422 is one of two server verdicts, told apart by the error name in its body.
+    // pair_code_not_device_id (#281): this device was set up with the sticker's pair
+    // code instead of its Device ID, so no pull will ever succeed. Say so on the panel
+    // instead of silently keeping the setup screen. Drawn once, then left on the panel
+    // across deep-sleep wakes (g_wrongCodeShown); a 5 s hold redraws it, since that
+    // asked for visible feedback. It carries X-Refresh-Interval (a day), adopted above,
+    // so retries back off. Anything else (unsupported_panel, #288) keeps the last frame.
+    String errBody = http.getString();
     http.end();
-    if (!g_wrongCodeShown || unconditional) drawWrongCodeScreen(g_orientation);
-    g_wrongCodeShown = true;
+    if (errBody.indexOf("\"pair_code_not_device_id\"") >= 0) {
+      Serial.println("[IB] 422 -> Device ID is a pair code -> wrong-code screen");
+      if (!g_wrongCodeShown || unconditional) drawWrongCodeScreen(g_orientation);
+      g_wrongCodeShown = true;
+    } else {
+      Serial.printf("[IB] ERROR server does not support panel %s (422) -> keep last frame\n", IB_PANEL);
+    }
     return;
   }
   if (code != 200) { Serial.printf("[IB] status %d -> keep last frame\n", code); http.end(); return; }
@@ -453,7 +471,11 @@ void pullFrames(bool unconditional = false) {
 
   String lm = http.header("Last-Modified");
   if (lm.length()) { strncpy(g_lastModified, lm.c_str(), sizeof(g_lastModified) - 1); g_lastModified[sizeof(g_lastModified) - 1] = '\0'; }
-  Serial.printf("[IB] stored both frames, Last-Modified: %s\n", g_lastModified);
+  // Replace (or clear) the ETag on every 200, so a validator from an older server
+  // response can never outlive the frames it described.
+  String et = http.header("ETag");
+  strncpy(g_etag, et.c_str(), sizeof(g_etag) - 1); g_etag[sizeof(g_etag) - 1] = '\0';
+  Serial.printf("[IB] stored both frames, Last-Modified: %s, ETag: %s\n", g_lastModified, g_etag[0] ? g_etag : "(none)");
   g_wrongCodeShown = false;
   if (!drawOrientationFromFlash(g_orientation)) Serial.println("[IB] WARN: draw-after-store failed");
 }
