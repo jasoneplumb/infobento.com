@@ -147,7 +147,13 @@ static_assert(sizeof(LUT_VCOM_GRAY) == GRAY_LUT_LEN && sizeof(LUT_KW_GRAY) == GR
 // Frames of black drive in each darken pass: light gray, then dark gray, then
 // black. A pixel's shade is the sum of the steps it gets (light gray 1, dark gray
 // 1+2, black 1+2+3). Tune on the bench.
-static const uint8_t SHADE_STEP_FRAMES[] = { 6, 8, 16 };
+static constexpr uint8_t SHADE_STEP_FRAMES[] = { 6, 8, 16 };
+// A zero-frame darken state is all-zero phase times with a drive select: the
+// controller's behaviour there is undefined, so reject it at compile time. The
+// entry count must match the shades above white (light gray, dark gray, black).
+static_assert(sizeof(SHADE_STEP_FRAMES) == 3, "one darken step per shade above white");
+static_assert(SHADE_STEP_FRAMES[0] > 0 && SHADE_STEP_FRAMES[1] > 0 && SHADE_STEP_FRAMES[2] > 0,
+              "every darken step needs at least one frame");
 
 // Returns false if the panel was still BUSY at the timeout.
 bool checkBusy(uint16_t timeoutMs = 10000) {
@@ -202,10 +208,12 @@ bool loadGrayLUTs() {
 // Darken waveform: one state in the stock 6-byte format
 //   [level-select, TP_A, TP_B, TP_C, TP_D, repeat]   (TP_* in frames; 0 = skip)
 // with the rest of the LUT zeroed (the controller stops at the first empty
-// state, so state 0 must carry it; #307 found this on the bench). Level-select
-// 01 drives toward black, the way the stock KK waveform ends; 00 holds. Every
-// phase gets the same select and only TP_A is non-zero, so the phase bit order
-// does not matter.
+// state, so state 0 must carry it; #307 found this on the bench). The select byte
+// holds two bits per phase (A..D): 01 = drive toward black, 00 = hold. 0x55 sets
+// all four phases to drive, which is not the stock KK pattern (its last state is
+// 0x10, phase C only); only TP_A is non-zero here, so the other phases last 0
+// frames and the bit order does not matter. Untested on the panel: if pass 2
+// lightens pixels instead of darkening them, this constant is the one to change.
 #define LUT_DRIVE_BLACK 0x55
 #define LUT_HOLD 0x00
 void writeDarkenLUT(uint8_t c, uint8_t select, uint8_t frames) {
@@ -265,7 +273,6 @@ bool refreshDisplay() { writeCommand(0x12); delay(100); return checkBusy(); }
 void sleepDisplay() { checkBusy(); writeCommand(0x02); checkBusy(); writeCommand(0x07); writeData(0xA5); }
 
 #if IB_SHADE_PAUSE_MS > 0
-static_assert(sizeof(SHADE_STEP_FRAMES) == GRAY_BLACK - GRAY_WHITE, "one darken step per shade");
 // Pass 1: the stock waveform on a blank frame, the one clear. Passes 2-4: the
 // darken waveform on a mask of light gray or darker, dark gray or darker, then
 // black. Stops at the first BUSY timeout: never reload LUTs or re-trigger 0x12
