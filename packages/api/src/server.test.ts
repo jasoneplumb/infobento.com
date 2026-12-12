@@ -445,6 +445,14 @@ describe('device-pull with a pair code instead of a Device ID (#281)', () => {
     expect(res.headers.get('X-Refresh-Interval')).toBe('86400');
   });
 
+  it('answers pair_code_not_device_id, not unsupported_panel, when both are wrong', async () => {
+    const res = await app.request(`/api/device/${MINTED_CODE}/frames`, {
+      headers: { 'X-Panel': '1024x600' },
+    });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({ error: 'pair_code_not_device_id' });
+  });
+
   it.each(ROUTES)('/%s gives a lower-case pair code the same 422', async (route) => {
     const res = await app.request(`/api/device/${MINTED_CODE.toLowerCase()}/${route}`);
     expect(res.status).toBe(422);
