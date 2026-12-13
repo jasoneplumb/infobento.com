@@ -13,6 +13,11 @@
 [![Bench: reTerminal E1001](https://img.shields.io/badge/bench-reTerminal%20E1001%20%2F%20ESP32--S3-grey.svg)](firmware/README.md#phase-status)
 [![Status: prototype](https://img.shields.io/badge/status-prototype-orange.svg)](#status)
 
+<p align="center">
+  <img src="docs/images/infobento-display.jpg" alt="Seeed reTerminal E1001 eInk display showing the date, weather, an on-this-day fact, and a quote" width="560"><br>
+  <sub>Bench prototype on a Seeed reTerminal E1001 (not the production hardware): date, weather, an on-this-day fact, and a quote.</sub>
+</p>
+
 A small, solar-powered eInk decorator that lives on a counter, shelf, or windowsill. Configure once on a web page; it shows what matters most: weather, hourly and daily forecasts (configurable, 3 periods by default), air quality, UV index, pollen, quote, countdown, stocks, QR code, text, date, moon phase, sunrise/sunset, year progress, horoscope, on this day, holidays.
 
 **Prototype, not a shipping product.** Firmware is bench-verified on a Seeed reTerminal E1001 (ESP32-S3) development board; the production ESP32-C3 hardware, the solar harvester, and the unattended run time that follows from them are design targets that have not been built or measured. Everything below marked _(target)_ is a specification, not an observed result. The product description is the design intent; [Status](#status) is what exists today.
