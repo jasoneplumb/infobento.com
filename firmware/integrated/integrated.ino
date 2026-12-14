@@ -317,6 +317,7 @@ void refreshByShade() {
 #endif
 
 // Draw whatever is in g_fb (native -> panel canvas via per-byte NOT).
+// Mutates g_fb in place: refill it before drawing it again.
 void drawFrame() {
   for (uint32_t i = 0; i < IB_FRAME_LEN; i++) g_fb[i] = ~g_fb[i];
   unsigned long t0 = millis();
@@ -343,8 +344,8 @@ void drawTestBars() {
   for (uint32_t row = 0; row < EPD_H; row++)
     for (uint32_t col = 0; col < bpr; col++)
       g_fb[row * bpr + col] = (uint8_t)((col * 4 / bpr) * 0x55);
-  Serial.println("[IB] test bars: white | light gray | dark gray | black");
   drawFrame();
+  Serial.println("[IB] test bars: white | light gray | dark gray | black");
 }
 #endif
 
