@@ -351,6 +351,7 @@ void drawTestBars() {
     for (uint32_t col = 0; col < bpr; col++)
       g_fb[row * bpr + col] = (uint8_t)((col * 4 / bpr) * 0x55);
   if (drawFrame()) Serial.println("[IB] test bars: white | light gray | dark gray | black");
+  else Serial.println("[IB] WARN: test bars draw incomplete");
 }
 #endif
 
@@ -370,16 +371,20 @@ static_assert(sizeof(WRONG_CODE_SCREEN_LANDSCAPE) == IB_FRAME_LEN && sizeof(WRON
               "wrong_code_screen.h frame size != IB_FRAME_LEN");
 
 // Draw one baked screen pair from PROGMEM (into g_fb, then drawFrame).
-void drawBakedScreen(const uint8_t* landscape, const uint8_t* portrait, const char* name, uint8_t orientation) {
+// Returns false if the refresh stopped on a BUSY timeout.
+bool drawBakedScreen(const uint8_t* landscape, const uint8_t* portrait, const char* name, uint8_t orientation) {
   memcpy_P(g_fb, orientation == ORIENT_PORTRAIT ? portrait : landscape, IB_FRAME_LEN);
-  if (drawFrame())
-    Serial.printf("[IB] drew %s screen (%s)\n", name, orientation == ORIENT_PORTRAIT ? "portrait" : "landscape");
+  const char* orient = orientation == ORIENT_PORTRAIT ? "portrait" : "landscape";
+  bool ok = drawFrame();
+  if (ok) Serial.printf("[IB] drew %s screen (%s)\n", name, orient);
+  else Serial.printf("[IB] WARN: %s screen (%s) draw incomplete\n", name, orient);
+  return ok;
 }
-void drawResetScreen(uint8_t orientation) {
-  drawBakedScreen(RESET_SCREEN_LANDSCAPE, RESET_SCREEN_PORTRAIT, "reset", orientation);
+bool drawResetScreen(uint8_t orientation) {
+  return drawBakedScreen(RESET_SCREEN_LANDSCAPE, RESET_SCREEN_PORTRAIT, "reset", orientation);
 }
-void drawWrongCodeScreen(uint8_t orientation) {
-  drawBakedScreen(WRONG_CODE_SCREEN_LANDSCAPE, WRONG_CODE_SCREEN_PORTRAIT, "wrong-code", orientation);
+bool drawWrongCodeScreen(uint8_t orientation) {
+  return drawBakedScreen(WRONG_CODE_SCREEN_LANDSCAPE, WRONG_CODE_SCREEN_PORTRAIT, "wrong-code", orientation);
 }
 
 // ----- LittleFS cached frame pair (from firmware/orientation) ---------------
@@ -522,8 +527,8 @@ void pullFrames(bool unconditional = false) {
     http.end();
     if (errBody.indexOf("\"pair_code_not_device_id\"") >= 0) {
       Serial.println("[IB] 422 -> Device ID is a pair code -> wrong-code screen");
-      if (!g_wrongCodeShown || unconditional) drawWrongCodeScreen(g_orientation);
-      g_wrongCodeShown = true;
+      // Marked shown only once fully drawn, so a BUSY-aborted draw retries next wake.
+      if (!g_wrongCodeShown || unconditional) g_wrongCodeShown = drawWrongCodeScreen(g_orientation);
     } else {
       Serial.printf("[IB] ERROR server does not support panel %s (422) -> keep last frame\n", IB_PANEL);
     }
@@ -717,7 +722,11 @@ void handleOrientationFlip() {
   uint8_t next = (g_orientation == ORIENT_LANDSCAPE) ? ORIENT_PORTRAIT : ORIENT_LANDSCAPE;
   Serial.printf("[IB] green -> flip to %s\n", next == ORIENT_PORTRAIT ? "portrait" : "landscape");
   // The panel shows the wrong-code screen, not cached frames: flip that instead.
-  if (g_wrongCodeShown) { drawWrongCodeScreen(next); persistOrientation(next); return; }
+  if (g_wrongCodeShown) {
+    if (drawWrongCodeScreen(next)) persistOrientation(next);
+    else g_wrongCodeShown = false;  // partial screen: the next pull redraws it in the saved orientation
+    return;
+  }
   if (drawOrientationFromFlash(next)) persistOrientation(next);
   else Serial.println("[IB] flip not drawn (no cached frame or BUSY timeout) -> orientation unchanged");
 }
