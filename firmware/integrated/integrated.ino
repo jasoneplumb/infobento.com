@@ -286,17 +286,17 @@ void sleepDisplay() { checkBusy(); writeCommand(0x02); checkBusy(); writeCommand
 // Pass 1: the stock waveform on a blank frame, the one clear. Passes 2-4: the
 // darken waveform on a mask of light gray or darker, dark gray or darker, then
 // black. Stops at the first BUSY timeout: never reload LUTs or re-trigger 0x12
-// on a busy panel.
-void refreshByShade() {
+// on a busy panel. Returns false if it stopped early.
+bool refreshByShade() {
   const int passes = GRAY_BLACK - GRAY_WHITE + 1;  // 4
   if (!loadGrayLUTs()) {
     Serial.println("[IB] WARN: LUT load BUSY timeout -> abort shade refresh");
-    return;
+    return false;
   }
   uploadFrame(g_fb, UPLOAD_BLANK);
   if (!refreshDisplay()) {
     Serial.printf("[IB] WARN: shade pass 1/%d BUSY timeout -> abort shade refresh\n", passes);
-    return;
+    return false;
   }
   Serial.printf("[IB] shade pass 1/%d (clear)\n", passes);
   for (int shade = GRAY_WHITE + 1; shade <= GRAY_BLACK; shade++) {
@@ -304,48 +304,53 @@ void refreshByShade() {
     delay(IB_SHADE_PAUSE_MS);
     if (!loadDarkenLUTs(SHADE_STEP_FRAMES[shade - GRAY_WHITE - 1])) {
       Serial.printf("[IB] WARN: shade pass %d/%d LUT BUSY timeout -> abort shade refresh\n", pass, passes);
-      return;
+      return false;
     }
     uploadFrame(g_fb, (uint8_t)shade);
     if (!refreshDisplay()) {
       Serial.printf("[IB] WARN: shade pass %d/%d BUSY timeout -> abort shade refresh\n", pass, passes);
-      return;
+      return false;
     }
     Serial.printf("[IB] shade pass %d/%d\n", pass, passes);
   }
+  return true;
 }
 #endif
 
 // Draw whatever is in g_fb (native -> panel canvas via per-byte NOT).
-// Mutates g_fb in place: refill it before drawing it again.
-void drawFrame() {
+// Mutates g_fb in place: refill it before drawing it again. Returns false if
+// the refresh stopped on a BUSY timeout (the panel may show a partial image).
+bool drawFrame() {
   for (uint32_t i = 0; i < IB_FRAME_LEN; i++) g_fb[i] = ~g_fb[i];
   unsigned long t0 = millis();
   initGrayMode();
 #if IB_SHADE_PAUSE_MS > 0
-  refreshByShade();
+  bool ok = refreshByShade();
 #else
-  if (loadGrayLUTs()) {  // original order: LUTs, then RAM, then refresh
+  bool ok = loadGrayLUTs();  // original order: LUTs, then RAM, then refresh
+  if (ok) {
     uploadFrame(g_fb, UPLOAD_LEVELS);
-    refreshDisplay();
+    ok = refreshDisplay();
   } else {
     Serial.println("[IB] WARN: LUT load BUSY timeout -> skip refresh");
   }
 #endif
   sleepDisplay();
-  Serial.printf("[IB] drew frame in %lu ms\n", millis() - t0);
+  if (ok) Serial.printf("[IB] drew frame in %lu ms\n", millis() - t0);
+  else Serial.printf("[IB] WARN: frame draw incomplete after %lu ms\n", millis() - t0);
+  return ok;
 }
 
 #if IB_TEST_BARS
-// Four equal vertical bars in native levels (0 = white ... 3 = black). A native
-// byte packs four 2-bit pixels, so one level fills a byte as level * 0x55.
+// Four vertical bars in native levels (0 = white ... 3 = black): equal at 800 px;
+// at 920 px (230 bytes/row) they are 58/57/58/57 bytes wide. A native byte packs
+// four 2-bit pixels, so one level fills a byte as level * 0x55.
 void drawTestBars() {
   const uint32_t bpr = EPD_W / 4;
   for (uint32_t row = 0; row < EPD_H; row++)
     for (uint32_t col = 0; col < bpr; col++)
       g_fb[row * bpr + col] = (uint8_t)((col * 4 / bpr) * 0x55);
-  drawFrame();
-  Serial.println("[IB] test bars: white | light gray | dark gray | black");
+  if (drawFrame()) Serial.println("[IB] test bars: white | light gray | dark gray | black");
 }
 #endif
 
