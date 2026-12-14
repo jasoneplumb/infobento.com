@@ -57,6 +57,13 @@
 // SHADE_STEP_FRAMES frames. A pixel only darkens, and the darkest shade lands last.
 // IB_SHADE_PAUSE_MS is the pause before each darken pass. 0 = original single pass.
 #define IB_SHADE_PAUSE_MS 3000
+// Bench calibration (#324): draw four vertical bars, white | light gray |
+// dark gray | black, through the normal drawFrame path, then sleep. Enable it
+// without editing the source:
+//   arduino-cli compile ... --build-property "compiler.cpp.extra_flags=-DIB_TEST_BARS=1"
+#ifndef IB_TEST_BARS
+#define IB_TEST_BARS 0
+#endif
 // Declared on every /frames pull as X-Panel, so the server renders to this
 // panel's size rather than the config's width/height (#288).
 #define IB_STR2(x) #x
@@ -147,8 +154,9 @@ static_assert(sizeof(LUT_VCOM_GRAY) == GRAY_LUT_LEN && sizeof(LUT_KW_GRAY) == GR
 static_assert(sizeof(LUT_WW_GRAY) % 6 == 0, "gray LUT must be whole 6-byte states");
 // Frames of black drive in each darken pass: light gray, then dark gray, then
 // black. A pixel's shade is the sum of the steps it gets (light gray 1, dark gray
-// 1+2, black 1+2+3). Tune on the bench.
-static constexpr uint8_t SHADE_STEP_FRAMES[] = { 6, 8, 16 };
+// 1+2, black 1+2+3): totals 1 / 3 / 20 frames. Tuned on the E1001 with
+// IB_TEST_BARS (#324): the response is steep, so 8 frames is already near black.
+static constexpr uint8_t SHADE_STEP_FRAMES[] = { 1, 2, 17 };
 // A zero-frame darken state is all-zero phase times with a drive select: the
 // controller's behaviour there is undefined, so reject it at compile time. The
 // entry count must match the shades above white (light gray, dark gray, black).
@@ -213,8 +221,8 @@ bool loadGrayLUTs() {
 // holds two bits per phase (A..D): 01 = drive toward black, 00 = hold. 0x55 sets
 // all four phases to drive, which is not the stock KK pattern (its last state is
 // 0x10, phase C only); only TP_A is non-zero here, so the other phases last 0
-// frames and the bit order does not matter. Untested on the panel: if pass 2
-// lightens pixels instead of darkening them, this constant is the one to change.
+// frames and the bit order does not matter. Bench-verified on the E1001 (#324):
+// passes 2-4 darken.
 #define LUT_DRIVE_BLACK 0x55
 #define LUT_HOLD 0x00
 void writeDarkenLUT(uint8_t c, uint8_t select, uint8_t frames) {
@@ -326,6 +334,19 @@ void drawFrame() {
   sleepDisplay();
   Serial.printf("[IB] drew frame in %lu ms\n", millis() - t0);
 }
+
+#if IB_TEST_BARS
+// Four equal vertical bars in native levels (0 = white ... 3 = black). A native
+// byte packs four 2-bit pixels, so one level fills a byte as level * 0x55.
+void drawTestBars() {
+  const uint32_t bpr = EPD_W / 4;
+  for (uint32_t row = 0; row < EPD_H; row++)
+    for (uint32_t col = 0; col < bpr; col++)
+      g_fb[row * bpr + col] = (uint8_t)((col * 4 / bpr) * 0x55);
+  Serial.println("[IB] test bars: white | light gray | dark gray | black");
+  drawFrame();
+}
+#endif
 
 void epdBegin() {
   pinMode(EPD_CS_PIN, OUTPUT);  digitalWrite(EPD_CS_PIN, HIGH);
@@ -788,6 +809,12 @@ void setup() {
 
   g_fb = (uint8_t*)malloc(IB_FRAME_LEN);
   if (!g_fb) { Serial.println(F("[IB] FATAL: alloc 96KB failed")); goToSleep(); return; }
+#if IB_TEST_BARS
+  drawTestBars();
+  free(g_fb); g_fb = nullptr;
+  goToSleep();
+  return;
+#endif
   if (!mountFS()) { free(g_fb); g_fb = nullptr; goToSleep(); return; }
   loadConfig();
 
