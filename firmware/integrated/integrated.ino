@@ -372,8 +372,8 @@ static_assert(sizeof(WRONG_CODE_SCREEN_LANDSCAPE) == IB_FRAME_LEN && sizeof(WRON
 // Draw one baked screen pair from PROGMEM (into g_fb, then drawFrame).
 void drawBakedScreen(const uint8_t* landscape, const uint8_t* portrait, const char* name, uint8_t orientation) {
   memcpy_P(g_fb, orientation == ORIENT_PORTRAIT ? portrait : landscape, IB_FRAME_LEN);
-  drawFrame();
-  Serial.printf("[IB] drew %s screen (%s)\n", name, orientation == ORIENT_PORTRAIT ? "portrait" : "landscape");
+  if (drawFrame())
+    Serial.printf("[IB] drew %s screen (%s)\n", name, orientation == ORIENT_PORTRAIT ? "portrait" : "landscape");
 }
 void drawResetScreen(uint8_t orientation) {
   drawBakedScreen(RESET_SCREEN_LANDSCAPE, RESET_SCREEN_PORTRAIT, "reset", orientation);
@@ -397,10 +397,10 @@ bool readFrameFromFlash(uint8_t orientation) {
   f.close();
   return got == IB_FRAME_LEN;
 }
+// False if there is no cached frame or the draw stopped on a BUSY timeout.
 bool drawOrientationFromFlash(uint8_t orientation) {
   if (!readFrameFromFlash(orientation)) return false;
-  drawFrame();
-  return true;
+  return drawFrame();
 }
 
 // ----- NVS config -----------------------------------------------------------
@@ -719,7 +719,7 @@ void handleOrientationFlip() {
   // The panel shows the wrong-code screen, not cached frames: flip that instead.
   if (g_wrongCodeShown) { drawWrongCodeScreen(next); persistOrientation(next); return; }
   if (drawOrientationFromFlash(next)) persistOrientation(next);
-  else Serial.println("[IB] no cached frame to flip to -> no-op");
+  else Serial.println("[IB] flip not drawn (no cached frame or BUSY timeout) -> orientation unchanged");
 }
 // Green held REFRESH_HOLD_MS (deep-sleep green-wake path): pull the latest config
 // now rather than at the next timer wake (#280). The GET is unconditional, so the
