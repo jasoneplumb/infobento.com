@@ -57,6 +57,13 @@
 // SHADE_STEP_FRAMES frames. A pixel only darkens, and the darkest shade lands last.
 // IB_SHADE_PAUSE_MS is the pause before each darken pass. 0 = original single pass.
 #define IB_SHADE_PAUSE_MS 3000
+// Bench calibration (#324): draw four vertical bars, white | light gray |
+// dark gray | black, through the normal drawFrame path, then sleep. Enable it
+// without editing the source:
+//   arduino-cli compile ... --build-property "compiler.cpp.extra_flags=-DIB_TEST_BARS=1"
+#ifndef IB_TEST_BARS
+#define IB_TEST_BARS 0
+#endif
 // Declared on every /frames pull as X-Panel, so the server renders to this
 // panel's size rather than the config's width/height (#288).
 #define IB_STR2(x) #x
@@ -147,8 +154,9 @@ static_assert(sizeof(LUT_VCOM_GRAY) == GRAY_LUT_LEN && sizeof(LUT_KW_GRAY) == GR
 static_assert(sizeof(LUT_WW_GRAY) % 6 == 0, "gray LUT must be whole 6-byte states");
 // Frames of black drive in each darken pass: light gray, then dark gray, then
 // black. A pixel's shade is the sum of the steps it gets (light gray 1, dark gray
-// 1+2, black 1+2+3). Tune on the bench.
-static constexpr uint8_t SHADE_STEP_FRAMES[] = { 6, 8, 16 };
+// 1+2, black 1+2+3): totals 1 / 3 / 20 frames. Tuned on the E1001 with
+// IB_TEST_BARS (#324): the response is steep, so 8 frames is already near black.
+static constexpr uint8_t SHADE_STEP_FRAMES[] = { 1, 2, 17 };
 // A zero-frame darken state is all-zero phase times with a drive select: the
 // controller's behaviour there is undefined, so reject it at compile time. The
 // entry count must match the shades above white (light gray, dark gray, black).
@@ -213,8 +221,8 @@ bool loadGrayLUTs() {
 // holds two bits per phase (A..D): 01 = drive toward black, 00 = hold. 0x55 sets
 // all four phases to drive, which is not the stock KK pattern (its last state is
 // 0x10, phase C only); only TP_A is non-zero here, so the other phases last 0
-// frames and the bit order does not matter. Untested on the panel: if pass 2
-// lightens pixels instead of darkening them, this constant is the one to change.
+// frames and the bit order does not matter. Bench-verified on the E1001 (#324):
+// passes 2-4 darken.
 #define LUT_DRIVE_BLACK 0x55
 #define LUT_HOLD 0x00
 void writeDarkenLUT(uint8_t c, uint8_t select, uint8_t frames) {
@@ -278,17 +286,17 @@ void sleepDisplay() { checkBusy(); writeCommand(0x02); checkBusy(); writeCommand
 // Pass 1: the stock waveform on a blank frame, the one clear. Passes 2-4: the
 // darken waveform on a mask of light gray or darker, dark gray or darker, then
 // black. Stops at the first BUSY timeout: never reload LUTs or re-trigger 0x12
-// on a busy panel.
-void refreshByShade() {
+// on a busy panel. Returns false if it stopped early.
+bool refreshByShade() {
   const int passes = GRAY_BLACK - GRAY_WHITE + 1;  // 4
   if (!loadGrayLUTs()) {
     Serial.println("[IB] WARN: LUT load BUSY timeout -> abort shade refresh");
-    return;
+    return false;
   }
   uploadFrame(g_fb, UPLOAD_BLANK);
   if (!refreshDisplay()) {
     Serial.printf("[IB] WARN: shade pass 1/%d BUSY timeout -> abort shade refresh\n", passes);
-    return;
+    return false;
   }
   Serial.printf("[IB] shade pass 1/%d (clear)\n", passes);
   for (int shade = GRAY_WHITE + 1; shade <= GRAY_BLACK; shade++) {
@@ -296,36 +304,56 @@ void refreshByShade() {
     delay(IB_SHADE_PAUSE_MS);
     if (!loadDarkenLUTs(SHADE_STEP_FRAMES[shade - GRAY_WHITE - 1])) {
       Serial.printf("[IB] WARN: shade pass %d/%d LUT BUSY timeout -> abort shade refresh\n", pass, passes);
-      return;
+      return false;
     }
     uploadFrame(g_fb, (uint8_t)shade);
     if (!refreshDisplay()) {
       Serial.printf("[IB] WARN: shade pass %d/%d BUSY timeout -> abort shade refresh\n", pass, passes);
-      return;
+      return false;
     }
     Serial.printf("[IB] shade pass %d/%d\n", pass, passes);
   }
+  return true;
 }
 #endif
 
 // Draw whatever is in g_fb (native -> panel canvas via per-byte NOT).
-void drawFrame() {
+// Mutates g_fb in place: refill it before drawing it again. Returns false if
+// the refresh stopped on a BUSY timeout (the panel may show a partial image).
+bool drawFrame() {
   for (uint32_t i = 0; i < IB_FRAME_LEN; i++) g_fb[i] = ~g_fb[i];
   unsigned long t0 = millis();
   initGrayMode();
 #if IB_SHADE_PAUSE_MS > 0
-  refreshByShade();
+  bool ok = refreshByShade();
 #else
-  if (loadGrayLUTs()) {  // original order: LUTs, then RAM, then refresh
+  bool ok = loadGrayLUTs();  // original order: LUTs, then RAM, then refresh
+  if (ok) {
     uploadFrame(g_fb, UPLOAD_LEVELS);
-    refreshDisplay();
+    ok = refreshDisplay();
   } else {
     Serial.println("[IB] WARN: LUT load BUSY timeout -> skip refresh");
   }
 #endif
   sleepDisplay();
-  Serial.printf("[IB] drew frame in %lu ms\n", millis() - t0);
+  if (ok) Serial.printf("[IB] drew frame in %lu ms\n", millis() - t0);
+  else Serial.printf("[IB] WARN: frame draw incomplete after %lu ms\n", millis() - t0);
+  return ok;
 }
+
+#if IB_TEST_BARS
+// Four vertical bars in native levels (0 = white ... 3 = black): equal at 800 px;
+// at 920 px (230 bytes/row) they are 58/57/58/57 bytes wide. A native byte packs
+// four 2-bit pixels, so one level fills a byte as level * 0x55.
+void drawTestBars() {
+  const uint32_t bpr = EPD_W / 4;
+  for (uint32_t row = 0; row < EPD_H; row++)
+    for (uint32_t col = 0; col < bpr; col++)
+      g_fb[row * bpr + col] = (uint8_t)((col * 4 / bpr) * 0x55);
+  if (drawFrame()) Serial.println("[IB] test bars: white | light gray | dark gray | black");
+  else Serial.println("[IB] WARN: test bars draw incomplete");
+}
+#endif
 
 void epdBegin() {
   pinMode(EPD_CS_PIN, OUTPUT);  digitalWrite(EPD_CS_PIN, HIGH);
@@ -343,16 +371,20 @@ static_assert(sizeof(WRONG_CODE_SCREEN_LANDSCAPE) == IB_FRAME_LEN && sizeof(WRON
               "wrong_code_screen.h frame size != IB_FRAME_LEN");
 
 // Draw one baked screen pair from PROGMEM (into g_fb, then drawFrame).
-void drawBakedScreen(const uint8_t* landscape, const uint8_t* portrait, const char* name, uint8_t orientation) {
+// Returns false if the refresh stopped on a BUSY timeout.
+bool drawBakedScreen(const uint8_t* landscape, const uint8_t* portrait, const char* name, uint8_t orientation) {
   memcpy_P(g_fb, orientation == ORIENT_PORTRAIT ? portrait : landscape, IB_FRAME_LEN);
-  drawFrame();
-  Serial.printf("[IB] drew %s screen (%s)\n", name, orientation == ORIENT_PORTRAIT ? "portrait" : "landscape");
+  const char* orient = orientation == ORIENT_PORTRAIT ? "portrait" : "landscape";
+  bool ok = drawFrame();
+  if (ok) Serial.printf("[IB] drew %s screen (%s)\n", name, orient);
+  else Serial.printf("[IB] WARN: %s screen (%s) draw incomplete\n", name, orient);
+  return ok;
 }
-void drawResetScreen(uint8_t orientation) {
-  drawBakedScreen(RESET_SCREEN_LANDSCAPE, RESET_SCREEN_PORTRAIT, "reset", orientation);
+bool drawResetScreen(uint8_t orientation) {
+  return drawBakedScreen(RESET_SCREEN_LANDSCAPE, RESET_SCREEN_PORTRAIT, "reset", orientation);
 }
-void drawWrongCodeScreen(uint8_t orientation) {
-  drawBakedScreen(WRONG_CODE_SCREEN_LANDSCAPE, WRONG_CODE_SCREEN_PORTRAIT, "wrong-code", orientation);
+bool drawWrongCodeScreen(uint8_t orientation) {
+  return drawBakedScreen(WRONG_CODE_SCREEN_LANDSCAPE, WRONG_CODE_SCREEN_PORTRAIT, "wrong-code", orientation);
 }
 
 // ----- LittleFS cached frame pair (from firmware/orientation) ---------------
@@ -370,10 +402,10 @@ bool readFrameFromFlash(uint8_t orientation) {
   f.close();
   return got == IB_FRAME_LEN;
 }
+// False if there is no cached frame or the draw stopped on a BUSY timeout.
 bool drawOrientationFromFlash(uint8_t orientation) {
   if (!readFrameFromFlash(orientation)) return false;
-  drawFrame();
-  return true;
+  return drawFrame();
 }
 
 // ----- NVS config -----------------------------------------------------------
@@ -495,8 +527,8 @@ void pullFrames(bool unconditional = false) {
     http.end();
     if (errBody.indexOf("\"pair_code_not_device_id\"") >= 0) {
       Serial.println("[IB] 422 -> Device ID is a pair code -> wrong-code screen");
-      if (!g_wrongCodeShown || unconditional) drawWrongCodeScreen(g_orientation);
-      g_wrongCodeShown = true;
+      // Marked shown only once fully drawn, so a BUSY-aborted draw retries next wake.
+      if (!g_wrongCodeShown || unconditional) g_wrongCodeShown = drawWrongCodeScreen(g_orientation);
     } else {
       Serial.printf("[IB] ERROR server does not support panel %s (422) -> keep last frame\n", IB_PANEL);
     }
@@ -690,9 +722,13 @@ void handleOrientationFlip() {
   uint8_t next = (g_orientation == ORIENT_LANDSCAPE) ? ORIENT_PORTRAIT : ORIENT_LANDSCAPE;
   Serial.printf("[IB] green -> flip to %s\n", next == ORIENT_PORTRAIT ? "portrait" : "landscape");
   // The panel shows the wrong-code screen, not cached frames: flip that instead.
-  if (g_wrongCodeShown) { drawWrongCodeScreen(next); persistOrientation(next); return; }
+  if (g_wrongCodeShown) {
+    if (drawWrongCodeScreen(next)) persistOrientation(next);
+    else g_wrongCodeShown = false;  // partial screen: the next pull redraws it in the saved orientation
+    return;
+  }
   if (drawOrientationFromFlash(next)) persistOrientation(next);
-  else Serial.println("[IB] no cached frame to flip to -> no-op");
+  else Serial.println("[IB] flip not drawn (no cached frame or BUSY timeout) -> orientation unchanged");
 }
 // Green held REFRESH_HOLD_MS (deep-sleep green-wake path): pull the latest config
 // now rather than at the next timer wake (#280). The GET is unconditional, so the
@@ -788,6 +824,12 @@ void setup() {
 
   g_fb = (uint8_t*)malloc(IB_FRAME_LEN);
   if (!g_fb) { Serial.println(F("[IB] FATAL: alloc 96KB failed")); goToSleep(); return; }
+#if IB_TEST_BARS
+  drawTestBars();
+  free(g_fb); g_fb = nullptr;
+  goToSleep();
+  return;
+#endif
   if (!mountFS()) { free(g_fb); g_fb = nullptr; goToSleep(); return; }
   loadConfig();
 
