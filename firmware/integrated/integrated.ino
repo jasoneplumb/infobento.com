@@ -568,7 +568,7 @@ bool streamHalfToFile(WiFiClient* s, File& f) {
 // unverified.
 bool isProductionServer(const String& serverUrl) {
   int start = serverUrl.indexOf("//");
-  if (start < 0) return true;  // malformed: fail closed (pin)
+  if (start < 0) return true;  // no "//" (e.g. a bare "https"): fail closed (pin)
   String host = serverUrl.substring(start + 2);
   int end = host.indexOf('/');
   if (end >= 0) host = host.substring(0, end);

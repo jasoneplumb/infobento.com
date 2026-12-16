@@ -21,11 +21,11 @@ describe('firmware TLS trust anchors', () => {
 
     expect(roots).toHaveLength(4);
     expect(roots.every((root) => root.verify(root.publicKey))).toBe(true);
-    expect(roots.map((root) => root.fingerprint256.replace(/:/g, '').slice(0, 16))).toEqual([
-      '96BCEC06264976F3', // ISRG Root X1
-      '69729B8E15A86EFC', // ISRG Root X2
-      'E14FFCAD5B002573', // Root YE
-      'E57B7E6F150C4191', // Root YR
+    expect(roots.map((root) => root.fingerprint256.replace(/:/g, ''))).toEqual([
+      '96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6', // ISRG Root X1
+      '69729B8E15A86EFC177A57AFB7171DFC64ADD28C2FCA8CF1507E34453CCB1470', // ISRG Root X2
+      'E14FFCAD5B0025731006CAA43A121A22D8E9700F4FB9CF852F02A708AA5D5666', // Root YE
+      'E57B7E6F150C419102E8D5C055729FF967B9D1A829BF00CEC89CA604EBF4A86F', // Root YR
     ]);
   });
 });
