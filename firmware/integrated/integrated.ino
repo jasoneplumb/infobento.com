@@ -55,8 +55,9 @@
 // (~4.5 s, the one flash). Passes 2-4 only push pixels toward black: pass 2 every
 // pixel of light gray or darker, pass 3 dark gray or darker, pass 4 black, each for
 // SHADE_STEP_FRAMES frames. A pixel only darkens, and the darkest shade lands last.
-// IB_SHADE_PAUSE_MS is the pause before each darken pass. 0 = original single pass.
-#define IB_SHADE_PAUSE_MS 3000
+// Each pass starts as soon as the previous one finishes. IB_SHADE_REFRESH 0 =
+// original single pass.
+#define IB_SHADE_REFRESH 1
 // Bench calibration (#324): draw four vertical bars, white | light gray |
 // dark gray | black, through the normal drawFrame path, then sleep. Enable it
 // without editing the source:
@@ -282,7 +283,7 @@ bool refreshDisplay() { writeCommand(0x12); delay(100); return checkBusy(); }
 // Wait for BUSY low before power-off too: an aborted refresh can get here mid-waveform.
 void sleepDisplay() { checkBusy(); writeCommand(0x02); checkBusy(); writeCommand(0x07); writeData(0xA5); }
 
-#if IB_SHADE_PAUSE_MS > 0
+#if IB_SHADE_REFRESH
 // Pass 1: the stock waveform on a blank frame, the one clear. Passes 2-4: the
 // darken waveform on a mask of light gray or darker, dark gray or darker, then
 // black. Stops at the first BUSY timeout: never reload LUTs or re-trigger 0x12
@@ -301,7 +302,6 @@ bool refreshByShade() {
   Serial.printf("[IB] shade pass 1/%d (clear)\n", passes);
   for (int shade = GRAY_WHITE + 1; shade <= GRAY_BLACK; shade++) {
     const int pass = shade - GRAY_WHITE + 1;
-    delay(IB_SHADE_PAUSE_MS);
     if (!loadDarkenLUTs(SHADE_STEP_FRAMES[shade - GRAY_WHITE - 1])) {
       Serial.printf("[IB] WARN: shade pass %d/%d LUT BUSY timeout -> abort shade refresh\n", pass, passes);
       return false;
@@ -324,7 +324,7 @@ bool drawFrame() {
   for (uint32_t i = 0; i < IB_FRAME_LEN; i++) g_fb[i] = ~g_fb[i];
   unsigned long t0 = millis();
   initGrayMode();
-#if IB_SHADE_PAUSE_MS > 0
+#if IB_SHADE_REFRESH
   bool ok = refreshByShade();
 #else
   bool ok = loadGrayLUTs();  // original order: LUTs, then RAM, then refresh
