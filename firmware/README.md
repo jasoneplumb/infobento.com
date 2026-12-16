@@ -72,6 +72,8 @@ level over USB:
 - **200 wake** (panel refresh): the Wi-Fi blip **plus** a **4.5 s draw at ≈ 60 mA
   sustained, peaking ≈ 150 mA** in the final ~1 s (last waveform phase / booster).
   ≈ 0.15 mAh per wake.
+  (Measured before the shade-progressive draw. That draw takes ≈ 9 s awake on
+  the E1001, and its current has not been measured.)
 - **Deep sleep:** reads `0.00 A`, i.e. **< 10 mA** at the board level.
 
 So the active side is cheap: even at a worst-case "redraw every wake," 1–2 wakes/
