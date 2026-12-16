@@ -44,6 +44,7 @@
 #include <Preferences.h>
 #include "driver/rtc_io.h"
 #include "secrets.h"
+#include "ib_tls.h"
 
 #define EPD_SCK_PIN 7
 #define EPD_MOSI_PIN 9
@@ -77,6 +78,11 @@
 #endif
 #ifndef IB_API_TLS
 #define IB_API_TLS 1  // 1 = https + WiFiClientSecure; 0 = http + WiFiClient
+#endif
+#if IB_API_TLS
+#define IB_API_SCHEME "https://"
+#else
+#define IB_API_SCHEME "http://"
 #endif
 
 // ----- persisted across deep sleep (RTC slow memory) -----
@@ -296,23 +302,26 @@ bool streamHalfToFile(WiFiClient* s, File& f) {
 // orientation. On 304 the cached pair is kept untouched (the Phase 4 power win).
 void pullFrames() {
   if (!ensureWifi()) return;
+  String url = String(IB_API_SCHEME) + IB_API_HOST + ":" + IB_API_PORT +
+               "/api/device/" + IB_DEVICE_ID + "/frames";
 #if IB_API_TLS
-  String url = String("https://") + IB_API_HOST + ":" + IB_API_PORT +
-               "/api/device/" + IB_DEVICE_ID + "/frames";
+  // The device id in the URL is a bearer secret, so verify the server first.
   WiFiClientSecure client;
-  client.setInsecure();  // device id is the bearer secret in the URL; pin ISRG Root X1 to harden (#145)
+  ibConfigureTls(client, true);
 #else
-  String url = String("http://") + IB_API_HOST + ":" + IB_API_PORT +
-               "/api/device/" + IB_DEVICE_ID + "/frames";
   WiFiClient client;
 #endif
   HTTPClient http;
+  ibConfigureTimeouts(http);
   http.begin(client, url);
   const char* collect[] = { "Last-Modified", "X-Refresh-Interval", "X-Frame-Landscape-Bytes", "X-Frame-Portrait-Bytes" };
   http.collectHeaders(collect, 4);
   if (g_lastModified[0]) http.addHeader("If-Modified-Since", g_lastModified);
   int code = http.GET();
   Serial.printf("[IB] GET /frames -> %d\n", code);
+#if IB_API_TLS
+  if (code < 0) ibLogTlsError(client);
+#endif
   adoptRefreshInterval(http);
 
   if (code == 304) {
