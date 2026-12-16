@@ -19,6 +19,7 @@ describe('firmware TLS trust anchors', () => {
       pem.match(/-----BEGIN CERTIFICATE-----[^]*?-----END CERTIFICATE-----/g) ?? []
     ).map((block) => new X509Certificate(block));
 
+    expect(roots).toHaveLength(4);
     expect(roots.every((root) => root.verify(root.publicKey))).toBe(true);
     expect(roots.map((root) => root.fingerprint256.replace(/:/g, '').slice(0, 16))).toEqual([
       '96BCEC06264976F3', // ISRG Root X1

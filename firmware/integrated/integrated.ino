@@ -567,11 +567,15 @@ bool streamHalfToFile(WiFiClient* s, File& f) {
 // A self-hosted server may use any CA (including a self-signed one), so it stays
 // unverified.
 bool isProductionServer(const String& serverUrl) {
-  String host = serverUrl.substring(serverUrl.indexOf("//") + 2);
+  int start = serverUrl.indexOf("//");
+  if (start < 0) return true;  // malformed: fail closed (pin)
+  String host = serverUrl.substring(start + 2);
   int end = host.indexOf('/');
   if (end >= 0) host = host.substring(0, end);
+  host = host.substring(host.lastIndexOf('@') + 1);  // drop any user:password@
   end = host.indexOf(':');
   if (end >= 0) host = host.substring(0, end);
+  if (host.endsWith(".")) host.remove(host.length() - 1);
   host.toLowerCase();
   return host == "www.infobento.com" || host == "infobento.com";
 }
@@ -584,8 +588,12 @@ void pullFrames(bool unconditional = false) {
   WiFiClientSecure secureClient;
   WiFiClient plainClient;
   WiFiClient* client;
-  if (tls) { ibConfigureTls(secureClient, isProductionServer(g_server)); client = &secureClient; }
-  else client = &plainClient;
+  if (tls) {
+    bool pin = isProductionServer(g_server);
+    if (!pin) Serial.println("[IB] TLS: self-hosted server, certificate NOT verified");
+    ibConfigureTls(secureClient, pin);
+    client = &secureClient;
+  } else client = &plainClient;
 
   HTTPClient http;
   ibConfigureTimeouts(http);
