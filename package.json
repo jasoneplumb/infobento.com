@@ -1,6 +1,6 @@
 {
   "name": "infobento.com",
-  "version": "0.41.0",
+  "version": "0.42.0",
   "private": true,
   "description": "Solar-powered eInk bento dashboard for the counter, desk, or shelf — weather, forecast, quote, countdown and more, configured once in a browser.",
   "keywords": [
