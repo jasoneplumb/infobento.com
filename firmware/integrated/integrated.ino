@@ -348,14 +348,15 @@ uint8_t* loadShown() {
   uint8_t* buf = f.size() == (size_t)IB_FRAME_LEN ? (uint8_t*)malloc(IB_FRAME_LEN) : nullptr;
   if (buf && f.read(buf, IB_FRAME_LEN) != IB_FRAME_LEN) { free(buf); buf = nullptr; }
   f.close();
+  if (!buf) Serial.println("[IB] WARN: saved frame unusable (size, memory or read) -> flash clear");
   if (buf) for (uint32_t i = 0; i < IB_FRAME_LEN; i++) buf[i] = ~buf[i];
   return buf;
 }
 // Record g_fb (a panel canvas) as what the panel shows.
 bool saveShown() {
-  for (uint32_t i = 0; i < IB_FRAME_LEN; i++) g_fb[i] = ~g_fb[i];
   File f = LittleFS.open(SHOWN_FILE, "w");
   if (!f) return false;
+  for (uint32_t i = 0; i < IB_FRAME_LEN; i++) g_fb[i] = ~g_fb[i];
   bool ok = f.write(g_fb, IB_FRAME_LEN) == IB_FRAME_LEN;
   f.close();
   return ok;
@@ -387,14 +388,13 @@ bool drawFrame() {
   }
 #endif
   sleepDisplay();
+  const unsigned long ms = millis() - t0;  // the draw alone, without the save below
 #if IB_SHADE_REFRESH
-  const uint32_t ms = millis() - t0;
   if (ok && saveShown()) g_flashlessLeft = flashed ? IB_FULL_CLEAR_EVERY - 1 : g_flashlessLeft - 1;
   else g_flashlessLeft = 0;
-  Serial.printf("[IB] refresh took %lu ms\n", (unsigned long)ms);
 #endif
-  if (ok) Serial.printf("[IB] drew frame in %lu ms\n", millis() - t0);
-  else Serial.printf("[IB] WARN: frame draw incomplete after %lu ms\n", millis() - t0);
+  if (ok) Serial.printf("[IB] drew frame in %lu ms\n", ms);
+  else Serial.printf("[IB] WARN: frame draw incomplete after %lu ms\n", ms);
   return ok;
 }
 
