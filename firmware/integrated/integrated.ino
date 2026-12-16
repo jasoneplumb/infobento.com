@@ -63,7 +63,8 @@
 // no saved copy) and every IB_FULL_CLEAR_EVERY draws, to remove ghosting.
 #define IB_SHADE_REFRESH 1
 #define IB_FULL_CLEAR_EVERY 777
-static_assert(IB_FULL_CLEAR_EVERY >= 1 && IB_FULL_CLEAR_EVERY <= 65535, "must fit g_flashlessLeft");
+// At least 2 (1 would never clear without the flash; use IB_SHADE_REFRESH 0).
+static_assert(IB_FULL_CLEAR_EVERY >= 2 && IB_FULL_CLEAR_EVERY <= 65535, "must fit g_flashlessLeft");
 // Bench calibration (#324): draw four vertical bars, white | light gray |
 // dark gray | black, through the normal drawFrame path, then sleep. Enable it
 // without editing the source:
@@ -241,7 +242,9 @@ bool loadGrayLUTs() {
 // frames and the bit order does not matter. Bench-verified on the E1001 (#324):
 // passes 2-4 darken.
 #define LUT_DRIVE_BLACK 0x55
-#define LUT_DRIVE_WHITE 0xAA  // 10 per phase: the opposite drive
+// 10 per phase, the opposite drive. Not taken from a datasheet: bench-observed on
+// the E1001 (UC8179) to lift pixels toward white.
+#define LUT_DRIVE_WHITE 0xAA
 #define LUT_HOLD 0x00
 void writeStepLUT(uint8_t c, uint8_t select, uint8_t frames) {
   writeCommand(c);
@@ -317,8 +320,13 @@ bool flashClear() {
 }
 // Undo the darken passes on the frame now on the panel, last step first.
 bool unshade(const uint8_t* shown) {
-  for (int shade = GRAY_BLACK; shade > GRAY_WHITE; shade--)
-    if (!shadeStep(shown, shade, LUT_DRIVE_WHITE)) return false;
+  for (int shade = GRAY_BLACK; shade > GRAY_WHITE; shade--) {
+    if (!shadeStep(shown, shade, LUT_DRIVE_WHITE)) {
+      Serial.printf("[IB] WARN: unshade %d BUSY timeout\n", shade);
+      return false;
+    }
+    Serial.printf("[IB] unshade %d\n", shade);
+  }
   return true;
 }
 // Clear (unshade `shown`, or flash when it is null), then darken light gray or
@@ -397,7 +405,9 @@ bool drawFrame() {
   sleepDisplay();
   const unsigned long ms = millis() - t0;  // the draw alone, without the save below
 #if IB_SHADE_REFRESH
-  if (ok && saveShown()) g_flashlessLeft = flashed ? IB_FULL_CLEAR_EVERY - 1 : g_flashlessLeft - 1;
+  const bool saved = ok && saveShown();
+  if (ok && !saved) Serial.println("[IB] WARN: could not save the frame -> next draw flashes");
+  if (saved) g_flashlessLeft = flashed ? IB_FULL_CLEAR_EVERY - 1 : g_flashlessLeft - 1;
   else g_flashlessLeft = 0;
 #endif
   if (ok) Serial.printf("[IB] drew frame in %lu ms\n", ms);
@@ -888,13 +898,14 @@ void setup() {
 
   g_fb = (uint8_t*)malloc(IB_FRAME_LEN);
   if (!g_fb) { Serial.println(F("[IB] FATAL: alloc 96KB failed")); goToSleep(); return; }
-  if (!mountFS()) { free(g_fb); g_fb = nullptr; goToSleep(); return; }
+  const bool mounted = mountFS();
 #if IB_TEST_BARS
-  drawTestBars();
+  drawTestBars();  // needs no filesystem: it only records the frame if there is one
   free(g_fb); g_fb = nullptr;
   goToSleep();
   return;
 #endif
+  if (!mounted) { free(g_fb); g_fb = nullptr; goToSleep(); return; }
   loadConfig();
 
   if (haveConfig()) {
