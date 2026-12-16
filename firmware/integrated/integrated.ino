@@ -55,8 +55,16 @@
 // (~4.5 s, the one flash). Passes 2-4 only push pixels toward black: pass 2 every
 // pixel of light gray or darker, pass 3 dark gray or darker, pass 4 black, each for
 // SHADE_STEP_FRAMES frames. A pixel only darkens, and the darkest shade lands last.
-// IB_SHADE_PAUSE_MS is the pause before each darken pass. 0 = original single pass.
-#define IB_SHADE_PAUSE_MS 3000
+// Each pass starts as soon as the previous one finishes. IB_SHADE_REFRESH 0 =
+// original single pass.
+// Instead of pass 1, the image already on the panel can be taken back to white by
+// running the darken passes in reverse with white drive (no flash). The stock
+// clear still runs when the panel's content is unknown (any reset, a failed draw,
+// no saved copy) and every IB_FULL_CLEAR_EVERY draws, to remove ghosting.
+#define IB_SHADE_REFRESH 1
+#define IB_FULL_CLEAR_EVERY 777
+// At least 2 (1 would never clear without the flash; use IB_SHADE_REFRESH 0).
+static_assert(IB_FULL_CLEAR_EVERY >= 2 && IB_FULL_CLEAR_EVERY <= 65535, "must fit g_flashlessLeft");
 // Bench calibration (#324): draw four vertical bars, white | light gray |
 // dark gray | black, through the normal drawFrame path, then sleep. Enable it
 // without editing the source:
@@ -81,6 +89,7 @@
 
 #define ORIENT_FILE "/frames.bin"
 #define ORIENT_TMP "/frames.tmp"
+#define SHOWN_FILE "/shown.bin"  // copy of the frame on the panel, renderer levels
 #define ORIENT_LANDSCAPE 0
 #define ORIENT_PORTRAIT 1
 
@@ -101,6 +110,8 @@ RTC_DATA_ATTR uint8_t g_orientation = ORIENT_LANDSCAPE;
 // Panel shows the wrong-code screen (#281). RTC memory, so it survives deep sleep;
 // cleared by a cold boot, a factory reset (clearConfig) or a successful 200 pull.
 RTC_DATA_ATTR bool g_wrongCodeShown = false;
+// Draws left that may clear without the flash. 0 (also after any reset) = flash.
+RTC_DATA_ATTR uint16_t g_flashlessLeft = 0;
 
 // ----- runtime config (loaded from NVS in setup) -----
 Preferences g_prefs;
@@ -163,6 +174,13 @@ static constexpr uint8_t SHADE_STEP_FRAMES[] = { 1, 2, 17 };
 static_assert(sizeof(SHADE_STEP_FRAMES) == 3, "one darken step per shade above white");
 static_assert(SHADE_STEP_FRAMES[0] > 0 && SHADE_STEP_FRAMES[1] > 0 && SHADE_STEP_FRAMES[2] > 0,
               "every darken step needs at least one frame");
+// Frames of white drive in each reverse pass, same order. Not a copy of the
+// darken steps: the short ones left both grays visible on the E1001, so they are
+// longer. Totals 6 / 14 / 31 frames.
+static constexpr uint8_t UNSHADE_STEP_FRAMES[] = { 6, 8, 17 };
+static_assert(sizeof(UNSHADE_STEP_FRAMES) == 3, "one reverse step per shade above white");
+static_assert(UNSHADE_STEP_FRAMES[0] > 0 && UNSHADE_STEP_FRAMES[1] > 0 && UNSHADE_STEP_FRAMES[2] > 0,
+              "every reverse step needs at least one frame");
 
 // Returns false if the panel was still BUSY at the timeout.
 bool checkBusy(uint16_t timeoutMs = 10000) {
@@ -224,8 +242,11 @@ bool loadGrayLUTs() {
 // frames and the bit order does not matter. Bench-verified on the E1001 (#324):
 // passes 2-4 darken.
 #define LUT_DRIVE_BLACK 0x55
+// 10 per phase, the opposite drive. Not taken from a datasheet: bench-observed on
+// the E1001 (UC8179) to lift pixels toward white.
+#define LUT_DRIVE_WHITE 0xAA
 #define LUT_HOLD 0x00
-void writeDarkenLUT(uint8_t c, uint8_t select, uint8_t frames) {
+void writeStepLUT(uint8_t c, uint8_t select, uint8_t frames) {
   writeCommand(c);
   for (uint16_t i = 0; i < GRAY_LUT_LEN; i++) {
     uint8_t d = 0x00;
@@ -235,14 +256,15 @@ void writeDarkenLUT(uint8_t c, uint8_t select, uint8_t frames) {
     writeData(d);
   }
 }
-// Only the KK slot (level 3) drives; the WW, KW and WK slots and VCOM hold for
-// the same time. Returns false on a BUSY timeout after any LUT write.
-bool loadDarkenLUTs(uint8_t frames) {
-  writeDarkenLUT(0x20, LUT_HOLD, frames); if (!checkBusy()) return false;
-  writeDarkenLUT(0x21, LUT_HOLD, frames); if (!checkBusy()) return false;
-  writeDarkenLUT(0x22, LUT_HOLD, frames); if (!checkBusy()) return false;
-  writeDarkenLUT(0x23, LUT_HOLD, frames); if (!checkBusy()) return false;
-  writeDarkenLUT(0x24, LUT_DRIVE_BLACK, frames); return checkBusy();
+// Only the KK slot (level 3) drives, with the given select; the WW, KW and WK
+// slots and VCOM hold for the same time. Returns false on a BUSY timeout after
+// any LUT write.
+bool loadStepLUTs(uint8_t select, uint8_t frames) {
+  writeStepLUT(0x20, LUT_HOLD, frames); if (!checkBusy()) return false;
+  writeStepLUT(0x21, LUT_HOLD, frames); if (!checkBusy()) return false;
+  writeStepLUT(0x22, LUT_HOLD, frames); if (!checkBusy()) return false;
+  writeStepLUT(0x23, LUT_HOLD, frames); if (!checkBusy()) return false;
+  writeStepLUT(0x24, select, frames); return checkBusy();
 }
 
 // Gray levels: 0 = white, 1 = light gray, 2 = dark gray, 3 = black.
@@ -282,38 +304,77 @@ bool refreshDisplay() { writeCommand(0x12); delay(100); return checkBusy(); }
 // Wait for BUSY low before power-off too: an aborted refresh can get here mid-waveform.
 void sleepDisplay() { checkBusy(); writeCommand(0x02); checkBusy(); writeCommand(0x07); writeData(0xA5); }
 
-#if IB_SHADE_PAUSE_MS > 0
-// Pass 1: the stock waveform on a blank frame, the one clear. Passes 2-4: the
-// darken waveform on a mask of light gray or darker, dark gray or darker, then
-// black. Stops at the first BUSY timeout: never reload LUTs or re-trigger 0x12
-// on a busy panel. Returns false if it stopped early.
-bool refreshByShade() {
-  const int passes = GRAY_BLACK - GRAY_WHITE + 1;  // 4
-  if (!loadGrayLUTs()) {
-    Serial.println("[IB] WARN: LUT load BUSY timeout -> abort shade refresh");
-    return false;
-  }
+#if IB_SHADE_REFRESH
+// One drive pass on the pixels of fb at `shade` or darker.
+bool shadeStep(const uint8_t* fb, int shade, uint8_t select) {
+  const uint8_t* frames = select == LUT_DRIVE_WHITE ? UNSHADE_STEP_FRAMES : SHADE_STEP_FRAMES;
+  if (!loadStepLUTs(select, frames[shade - GRAY_WHITE - 1])) return false;
+  uploadFrame(fb, (uint8_t)shade);
+  return refreshDisplay();
+}
+// The stock waveform on a blank frame: the full clear, with its flash.
+bool flashClear() {
+  if (!loadGrayLUTs()) return false;
   uploadFrame(g_fb, UPLOAD_BLANK);
-  if (!refreshDisplay()) {
-    Serial.printf("[IB] WARN: shade pass 1/%d BUSY timeout -> abort shade refresh\n", passes);
-    return false;
-  }
-  Serial.printf("[IB] shade pass 1/%d (clear)\n", passes);
-  for (int shade = GRAY_WHITE + 1; shade <= GRAY_BLACK; shade++) {
-    const int pass = shade - GRAY_WHITE + 1;
-    delay(IB_SHADE_PAUSE_MS);
-    if (!loadDarkenLUTs(SHADE_STEP_FRAMES[shade - GRAY_WHITE - 1])) {
-      Serial.printf("[IB] WARN: shade pass %d/%d LUT BUSY timeout -> abort shade refresh\n", pass, passes);
+  return refreshDisplay();
+}
+// Undo the darken passes on the frame now on the panel, last step first.
+bool unshade(const uint8_t* shown) {
+  for (int shade = GRAY_BLACK; shade > GRAY_WHITE; shade--) {
+    if (!shadeStep(shown, shade, LUT_DRIVE_WHITE)) {
+      Serial.printf("[IB] WARN: unshade %d BUSY timeout\n", shade);
       return false;
     }
-    uploadFrame(g_fb, (uint8_t)shade);
-    if (!refreshDisplay()) {
-      Serial.printf("[IB] WARN: shade pass %d/%d BUSY timeout -> abort shade refresh\n", pass, passes);
-      return false;
-    }
-    Serial.printf("[IB] shade pass %d/%d\n", pass, passes);
+    Serial.printf("[IB] unshade %d\n", shade);
   }
   return true;
+}
+// Clear (unshade `shown`, or flash when it is null), then darken light gray or
+// darker, dark gray or darker, then black. Stops at the first BUSY timeout:
+// never reload LUTs or re-trigger 0x12 on a busy panel.
+bool refreshByShade(const uint8_t* shown) {
+  if (!(shown ? unshade(shown) : flashClear())) {
+    Serial.println("[IB] WARN: clear BUSY timeout -> abort shade refresh");
+    return false;
+  }
+  Serial.printf("[IB] cleared (%s)\n", shown ? "no flash" : "flash");
+  for (int shade = GRAY_WHITE + 1; shade <= GRAY_BLACK; shade++) {
+    if (!shadeStep(g_fb, shade, LUT_DRIVE_BLACK)) {
+      Serial.printf("[IB] WARN: shade %d BUSY timeout -> abort shade refresh\n", shade);
+      return false;
+    }
+    Serial.printf("[IB] shade %d/%d\n", shade, GRAY_BLACK);
+  }
+  return true;
+}
+// The frame on the panel as a panel canvas (NOT-ed), or null if a flash is due
+// or it cannot be read. Caller frees.
+uint8_t* loadShown() {
+  if (!g_flashlessLeft) return nullptr;
+  File f = LittleFS.open(SHOWN_FILE, "r");
+  if (!f) return nullptr;
+  uint8_t* buf = nullptr;
+  if (f.size() != (size_t)IB_FRAME_LEN) {
+    Serial.println("[IB] WARN: saved frame has the wrong size -> flash clear");
+  } else if (!(buf = (uint8_t*)malloc(IB_FRAME_LEN))) {
+    Serial.println("[IB] WARN: no memory for the saved frame -> flash clear");
+  } else if (f.read(buf, IB_FRAME_LEN) != IB_FRAME_LEN) {
+    Serial.println("[IB] WARN: saved frame read failed -> flash clear");
+    free(buf); buf = nullptr;
+  }
+  f.close();
+  if (buf) for (uint32_t i = 0; i < IB_FRAME_LEN; i++) buf[i] = ~buf[i];
+  return buf;
+}
+// Record what the panel shows, in renderer levels. Turns g_fb from panel canvas
+// back into renderer levels in place, whether or not the write succeeds.
+bool saveShown() {
+  for (uint32_t i = 0; i < IB_FRAME_LEN; i++) g_fb[i] = ~g_fb[i];
+  File f = LittleFS.open(SHOWN_FILE, "w");
+  if (!f) return false;
+  bool ok = f.write(g_fb, IB_FRAME_LEN) == IB_FRAME_LEN;
+  f.close();
+  return ok;
 }
 #endif
 
@@ -324,8 +385,14 @@ bool drawFrame() {
   for (uint32_t i = 0; i < IB_FRAME_LEN; i++) g_fb[i] = ~g_fb[i];
   unsigned long t0 = millis();
   initGrayMode();
-#if IB_SHADE_PAUSE_MS > 0
-  bool ok = refreshByShade();
+#if IB_SHADE_REFRESH
+  uint8_t* shown = loadShown();
+  // Forget the record while the panel is changing: a reset or a failed draw
+  // must not leave a copy that no longer matches.
+  LittleFS.remove(SHOWN_FILE);
+  bool ok = refreshByShade(shown);
+  const bool flashed = !shown;
+  free(shown);
 #else
   bool ok = loadGrayLUTs();  // original order: LUTs, then RAM, then refresh
   if (ok) {
@@ -336,8 +403,15 @@ bool drawFrame() {
   }
 #endif
   sleepDisplay();
-  if (ok) Serial.printf("[IB] drew frame in %lu ms\n", millis() - t0);
-  else Serial.printf("[IB] WARN: frame draw incomplete after %lu ms\n", millis() - t0);
+  const unsigned long ms = millis() - t0;  // the draw alone, without the save below
+#if IB_SHADE_REFRESH
+  const bool saved = ok && saveShown();
+  if (ok && !saved) Serial.println("[IB] WARN: could not save the frame -> next draw flashes");
+  if (saved) g_flashlessLeft = flashed ? IB_FULL_CLEAR_EVERY - 1 : g_flashlessLeft - 1;
+  else g_flashlessLeft = 0;
+#endif
+  if (ok) Serial.printf("[IB] drew frame in %lu ms\n", ms);
+  else Serial.printf("[IB] WARN: frame draw incomplete after %lu ms\n", ms);
   return ok;
 }
 
@@ -824,13 +898,14 @@ void setup() {
 
   g_fb = (uint8_t*)malloc(IB_FRAME_LEN);
   if (!g_fb) { Serial.println(F("[IB] FATAL: alloc 96KB failed")); goToSleep(); return; }
+  const bool mounted = mountFS();
 #if IB_TEST_BARS
-  drawTestBars();
+  drawTestBars();  // needs no filesystem: it only records the frame if there is one
   free(g_fb); g_fb = nullptr;
   goToSleep();
   return;
 #endif
-  if (!mountFS()) { free(g_fb); g_fb = nullptr; goToSleep(); return; }
+  if (!mounted) { free(g_fb); g_fb = nullptr; goToSleep(); return; }
   loadConfig();
 
   if (haveConfig()) {
