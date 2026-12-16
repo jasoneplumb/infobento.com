@@ -39,6 +39,7 @@
 #include <SPI.h>
 #include <esp_sleep.h>
 #include "secrets.h"
+#include "ib_tls.h"
 
 #define EPD_SCK_PIN 7
 #define EPD_MOSI_PIN 9
@@ -65,10 +66,16 @@
 // Production (www.infobento.com) is HTTPS-only; a LAN dev API on
 // http://<mac-ip>:4000 needs IB_API_TLS 0. Override in secrets.h.
 // Note: deep sleep clears RAM, so every wake does a full TLS handshake (~1-3 s
-// of active draw, no session reuse). Negligible at 1-2 wakes/day; if cadence
-// ever rises, persist the TLS session ticket in RTC memory to resume.
+// of active draw, no session reuse). Negligible at a few wakes/day. Resuming from
+// a session ticket kept in RTC memory would need a custom mbedTLS client, since
+// WiFiClientSecure does not expose the session.
 #ifndef IB_API_TLS
 #define IB_API_TLS 1  // 1 = https + WiFiClientSecure; 0 = http + WiFiClient
+#endif
+#if IB_API_TLS
+#define IB_API_SCHEME "https://"
+#else
+#define IB_API_SCHEME "http://"
 #endif
 
 // ----- persisted across deep sleep (RTC slow memory, retained while RAM is cleared) -----
@@ -256,27 +263,26 @@ void adoptRefreshInterval(HTTPClient& http) {
 
 void pullOnce() {
   if (!ensureWifi()) return;
+  String url = String(IB_API_SCHEME) + IB_API_HOST + ":" + IB_API_PORT +
+               "/api/device/" + IB_DEVICE_ID + "/frame?orientation=landscape";
 #if IB_API_TLS
-  String url = String("https://") + IB_API_HOST + ":" + IB_API_PORT +
-               "/api/device/" + IB_DEVICE_ID + "/frame?orientation=landscape";
+  // The device id in the URL is a bearer secret, so verify the server first.
   WiFiClientSecure client;
-  // Skip TLS cert validation — acceptable for a single device on a trusted
-  // network. The device id is the bearer secret in the URL, so an on-path
-  // attacker on the device's Wi-Fi could capture it without verification;
-  // pin the ISRG Root X1 CA via client.setCACert(...) to harden (see #145).
-  client.setInsecure();
+  ibConfigureTls(client, true);
 #else
-  String url = String("http://") + IB_API_HOST + ":" + IB_API_PORT +
-               "/api/device/" + IB_DEVICE_ID + "/frame?orientation=landscape";
   WiFiClient client;
 #endif
   HTTPClient http;
+  ibConfigureTimeouts(http);
   http.begin(client, url);
   const char* collect[] = { "Last-Modified", "X-Refresh-Interval" };
   http.collectHeaders(collect, 2);
   if (g_lastModified[0]) http.addHeader("If-Modified-Since", g_lastModified);
   int code = http.GET();
   Serial.printf("[IB] GET -> %d\n", code);
+#if IB_API_TLS
+  if (code < 0) ibLogTlsError(client);
+#endif
   // Adopt the server's wake cadence regardless of 200/304 — the device should
   // re-time its sleep even when the frame itself is unchanged.
   adoptRefreshInterval(http);

@@ -37,6 +37,7 @@
 #include <LittleFS.h>
 #include <Preferences.h>
 #include "driver/rtc_io.h"
+#include "ib_tls.h"
 #include "reset_screen.h"
 #include "wrong_code_screen.h"
 
@@ -562,6 +563,18 @@ bool streamHalfToFile(WiFiClient* s, File& f) {
   if (!readExact(s, g_fb, IB_FRAME_LEN)) return false;
   return f.write(g_fb, IB_FRAME_LEN) == (size_t)IB_FRAME_LEN;
 }
+// Whether an https server URL points at our own production host, whose CA we pin.
+// A self-hosted server may use any CA (including a self-signed one), so it stays
+// unverified.
+bool isProductionServer(const String& serverUrl) {
+  String host = serverUrl.substring(serverUrl.indexOf("//") + 2);
+  int end = host.indexOf('/');
+  if (end >= 0) host = host.substring(0, end);
+  end = host.indexOf(':');
+  if (end >= 0) host = host.substring(0, end);
+  host.toLowerCase();
+  return host == "www.infobento.com" || host == "infobento.com";
+}
 // unconditional: send no If-Modified-Since, so the server cannot answer 304. The
 // stored validator is left alone, and is replaced only by a successful 200.
 void pullFrames(bool unconditional = false) {
@@ -571,10 +584,11 @@ void pullFrames(bool unconditional = false) {
   WiFiClientSecure secureClient;
   WiFiClient plainClient;
   WiFiClient* client;
-  if (tls) { secureClient.setInsecure(); client = &secureClient; }  // pin ISRG Root X1 to harden (#145)
+  if (tls) { ibConfigureTls(secureClient, isProductionServer(g_server)); client = &secureClient; }
   else client = &plainClient;
 
   HTTPClient http;
+  ibConfigureTimeouts(http);
   http.begin(*client, url);
   const char* collect[] = { "Last-Modified", "ETag", "X-Refresh-Interval", "X-Frame-Landscape-Bytes", "X-Frame-Portrait-Bytes" };
   http.collectHeaders(collect, 5);
@@ -586,6 +600,7 @@ void pullFrames(bool unconditional = false) {
   Serial.printf("[IB] X-Panel: %s\n", IB_PANEL);
   int code = http.GET();
   Serial.printf("[IB] GET /frames -> %d\n", code);
+  if (code < 0 && tls) ibLogTlsError(secureClient);
   adoptRefreshInterval(http);
 
   if (code == 304) { Serial.println("[IB] 304 -> keep cached frames"); http.end(); return; }

@@ -275,29 +275,26 @@ speak HTTPS. How each one chooses its transport:
 | `integrated`                | runtime: HTTPS iff the stored server URL starts with `https`                    |
 | `device-pull`, `resilient`  | HTTP only, by design (LAN bench tools)                                          |
 
-So three sketches can reach production over TLS, and none of them verifies the
-certificate; see the warning below.
+### TLS verification
 
-> ### ⚠️ These sketches do not verify TLS certificates
+**The device id is a bearer secret carried in the URL path**, so the three HTTPS
+sketches verify the server against Let's Encrypt's roots (ISRG Root X1 and X2,
+Root YE and YR; see `ib_tls.h`, copied into each sketch folder) and set explicit
+connect, read and handshake timeouts. A failed verification keeps the last frame
+on the panel, logs `[IB] TLS error: ...` on serial, and retries at the next wake.
+
+> ### ⚠️ Limits
 >
-> Every sketch that speaks HTTPS (`deep-sleep`, `orientation`, `integrated`)
-> calls `client.setInsecure()`, which disables certificate validation entirely.
-> Combined with the fact that **the device id is a bearer secret carried in the
-> URL path** (`/api/device/<device-id>/frames`), an attacker positioned between
-> the device and the network (a hostile Wi-Fi access point, a compromised
-> router, an ARP-spoofing neighbour) can present any certificate, read the
-> device id, and from then on impersonate the device or pull its owner's
-> rendered frames.
->
-> This is acceptable for **bench work on a network you control**, which is all
-> these sketches are currently used for. It is **not** acceptable for firmware
-> shipped on hardware in other people's homes.
->
-> Hardening is tracked in **#145**: pin the ISRG Root X1 CA via
-> `client.setCACert(...)`, add an explicit `http.setTimeout()` so the TLS
-> handshake has margin, and optionally persist the TLS session ticket in RTC
-> memory across wakes. Anyone building on this firmware for real deployment
-> should do that first.
+> - `integrated` pins only `www.infobento.com` / `infobento.com`. A self-hosted
+>   `https://` server URL is encrypted but **not authenticated**, because its CA
+>   is unknown. `deep-sleep` and `orientation` pin for any `IB_API_HOST`, so a
+>   TLS host there must chain to Let's Encrypt.
+> - **Maintenance:** there is no OTA update. If the production server moves to a
+>   CA outside these four roots, every device needs a reflash. Check this before
+>   changing certificate providers.
+> - Certificate dates are not checked (the ESP32 Arduino core is built without
+>   date validation), so no clock or NTP is needed.
+> - TLS session resume is not implemented: each wake does a full handshake.
 
 `provisioning` is the **exception**; it has no `secrets.h` and needs none: the
 whole point of captive-portal setup is that the device starts with no creds and
