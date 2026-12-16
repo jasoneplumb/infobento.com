@@ -345,18 +345,25 @@ uint8_t* loadShown() {
   if (!g_flashlessLeft) return nullptr;
   File f = LittleFS.open(SHOWN_FILE, "r");
   if (!f) return nullptr;
-  uint8_t* buf = f.size() == (size_t)IB_FRAME_LEN ? (uint8_t*)malloc(IB_FRAME_LEN) : nullptr;
-  if (buf && f.read(buf, IB_FRAME_LEN) != IB_FRAME_LEN) { free(buf); buf = nullptr; }
+  uint8_t* buf = nullptr;
+  if (f.size() != (size_t)IB_FRAME_LEN) {
+    Serial.println("[IB] WARN: saved frame has the wrong size -> flash clear");
+  } else if (!(buf = (uint8_t*)malloc(IB_FRAME_LEN))) {
+    Serial.println("[IB] WARN: no memory for the saved frame -> flash clear");
+  } else if (f.read(buf, IB_FRAME_LEN) != IB_FRAME_LEN) {
+    Serial.println("[IB] WARN: saved frame read failed -> flash clear");
+    free(buf); buf = nullptr;
+  }
   f.close();
-  if (!buf) Serial.println("[IB] WARN: saved frame unusable (size, memory or read) -> flash clear");
   if (buf) for (uint32_t i = 0; i < IB_FRAME_LEN; i++) buf[i] = ~buf[i];
   return buf;
 }
-// Record g_fb (a panel canvas) as what the panel shows.
+// Record what the panel shows, in renderer levels. Turns g_fb from panel canvas
+// back into renderer levels in place, whether or not the write succeeds.
 bool saveShown() {
+  for (uint32_t i = 0; i < IB_FRAME_LEN; i++) g_fb[i] = ~g_fb[i];
   File f = LittleFS.open(SHOWN_FILE, "w");
   if (!f) return false;
-  for (uint32_t i = 0; i < IB_FRAME_LEN; i++) g_fb[i] = ~g_fb[i];
   bool ok = f.write(g_fb, IB_FRAME_LEN) == IB_FRAME_LEN;
   f.close();
   return ok;
