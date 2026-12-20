@@ -429,7 +429,8 @@ async function drawCandidates<T extends { readonly text: string }>(
  * The picks a quote or onthisday box can choose from; empty for other types and
  * on fetch failure. `count` is how many boxes of this type share the frame, so a
  * filter draws enough picks for every one of them: boxes on different filters
- * stay apart too, at the cost of up to `count` draws per filter.
+ * stay apart too, at the cost of `count` draws per filter (up to
+ * MAX_DRAW_ROUNDS × `count` when draws repeat).
  */
 function candidatesFor(
   box: BentoBox,
