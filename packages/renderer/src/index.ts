@@ -11,9 +11,25 @@ import type {
   LayoutBox,
   LayoutResult,
 } from '@infobento/core';
-import { DISPLAY_WIDTH, DISPLAY_HEIGHT, calculateLayout, splitLeftFraction } from '@infobento/core';
+import {
+  DISPLAY_WIDTH,
+  DISPLAY_HEIGHT,
+  DEVICE_PROFILES,
+  calculateLayout,
+  frameBufferBytes,
+  splitLeftFraction,
+} from '@infobento/core';
 import { measureText } from './ttf-font.js';
-import { roundedRectSDF, setPixel, GRAY_WHITE, GRAY_LIGHT } from './draw.js';
+import {
+  roundedRectSDF,
+  setPixel,
+  setNativePixel,
+  maxNativeLevel,
+  GRAY_WHITE,
+  GRAY_LIGHT,
+  GRAY_DARK,
+  GRAY_BLACK,
+} from './draw.js';
 import { renderTextBox, renderPlaceholderBox } from './boxes/text.js';
 import { renderWeatherBox } from './boxes/weather.js';
 import { renderForecastBox } from './boxes/forecast.js';
@@ -44,18 +60,29 @@ export { computeFontMetrics, DEFAULT_FONT_SIZE } from './font-metrics.js';
 export type { FontMetrics } from './font-metrics.js';
 
 /**
+ * intent: Look up the frame buffer depth for a panel size, in either orientation
+ * effect: Sizes outside DEVICE_PROFILES render at 2 bits
+ */
+function panelDepth(device: DeviceProfile): 2 | 4 {
+  const long = Math.max(device.widthPx, device.heightPx);
+  const short = Math.min(device.widthPx, device.heightPx);
+  const panel = DEVICE_PROFILES.find((p) => p.widthPx === long && p.heightPx === short);
+  return panel?.bitsPerPixel ?? 2;
+}
+
+/**
  * intent: Create an empty (white) frame buffer for the target display
- * method: Allocates a Uint8Array sized for 2-bit-per-pixel packing
- * effect: ceil(width / 4) * height bytes
+ * method: Allocates a Uint8Array packed at the panel's bit depth
  */
 export function createFrameBuffer(
   device: DeviceProfile = { widthPx: DISPLAY_WIDTH, heightPx: DISPLAY_HEIGHT, deviceId: '' },
 ): FrameBuffer {
-  const byteWidth = Math.ceil(device.widthPx / 4);
+  const bitsPerPixel = panelDepth(device);
   return {
     width: device.widthPx,
     height: device.heightPx,
-    data: new Uint8Array(byteWidth * device.heightPx),
+    bitsPerPixel,
+    data: new Uint8Array(frameBufferBytes(device.widthPx, device.heightPx, bitsPerPixel)),
   };
 }
 
@@ -315,7 +342,8 @@ export function render(config: BentoConfig, device?: DeviceProfile): FrameBuffer
 
   // Fill background (gaps + margins) with dark grey when boxes exist
   if (layout.boxes.length > 0) {
-    fb.data.fill(0xaa); // 0b10101010 = GRAY_DARK (2) for all 4 pixels per byte
+    // GRAY_DARK in every pixel is 0xAA at both depths (2 0b10, or 10 0b1010).
+    fb.data.fill(0xaa);
   }
 
   const radiusLevel = config.cornerRadius ?? 3;
@@ -342,7 +370,15 @@ export function render(config: BentoConfig, device?: DeviceProfile): FrameBuffer
           }
         }
         if (inside === 0) continue; // fully outside → leave the dark field
-        setPixel(fb, x + px, y + py, inside === SS * SS ? GRAY_WHITE : GRAY_LIGHT);
+        if (inside === SS * SS) {
+          setPixel(fb, x + px, y + py, GRAY_WHITE);
+        } else if (fb.bitsPerPixel === 2) {
+          setPixel(fb, x + px, y + py, GRAY_LIGHT);
+        } else {
+          // Enough depth to blend the field into white by coverage.
+          const field = (GRAY_DARK * maxNativeLevel(fb)) / GRAY_BLACK;
+          setNativePixel(fb, x + px, y + py, Math.round(field * (1 - inside / (SS * SS))));
+        }
       }
     }
 

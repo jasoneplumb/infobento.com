@@ -338,7 +338,11 @@ describe('parsePanelDeclaration', () => {
       kind: 'supported',
       panel: { widthPx: 920, heightPx: 680 },
     });
-    expect(SUPPORTED_PANELS).toEqual(['800x480', '920x680']);
+    expect(parsePanelDeclaration('1872x1404')).toEqual({
+      kind: 'supported',
+      panel: { widthPx: 1872, heightPx: 1404 },
+    });
+    expect(SUPPORTED_PANELS).toEqual(['800x480', '1872x1404', '920x680']);
   });
 
   it.each(['', '480x800', '1024x768', '800 x 480', '800x480x2', 'e1001', '-800x480', '0800x0480'])(

@@ -1,9 +1,10 @@
 /**
- * Intent: Low-level drawing primitives for 2-bit (4-level grayscale) frame buffers
+ * Intent: Low-level drawing primitives for packed 2-bit and 4-bit grayscale frame buffers
  * Context: Used by box renderers to draw pixels, lines, rectangles, and text
  * Pattern: Pure functions operating on mutable Uint8Array — no allocations per call
  */
 
+import { frameBufferBytes } from '@infobento/core';
 import type { FrameBuffer } from './index.js';
 import {
   rasterizeText,
@@ -20,46 +21,72 @@ import { ICON_WIDTH, ICON_HEIGHT } from './icons.js';
 // Re-export font metrics for box renderers (deprecated — use FontMetrics instead)
 export { BODY_FONT_SIZE, BODY_LINE_HEIGHT, HERO_FONT_SIZE, HERO_LINE_HEIGHT };
 
-/** Gray level constants for 2-bit rendering (0=white, 3=black) */
+/** Gray tones used by box renderers (0=white, 3=black). Buffers of any depth
+ *  accept these; setPixel maps them onto the buffer's native levels. */
 export const GRAY_WHITE = 0;
 export const GRAY_LIGHT = 1;
 export const GRAY_DARK = 2;
 export const GRAY_BLACK = 3;
 
+/** Darkest native level of a buffer: 3 at 2 bits, 15 at 4 bits. */
+export function maxNativeLevel(fb: FrameBuffer): number {
+  return (1 << fb.bitsPerPixel) - 1;
+}
+
+/** Native levels per gray tone: 1 at 2 bits, 5 at 4 bits. */
+function toneStep(fb: FrameBuffer): number {
+  return maxNativeLevel(fb) / GRAY_BLACK;
+}
+
+/** Pixel (x, y) lives in byte byteIndexOf, shifted left by shiftOf. */
+function byteIndexOf(fb: FrameBuffer, x: number, y: number): number {
+  const perByte = 8 / fb.bitsPerPixel;
+  return y * Math.ceil(fb.width / perByte) + Math.floor(x / perByte);
+}
+
+function shiftOf(fb: FrameBuffer, x: number): number {
+  const perByte = 8 / fb.bitsPerPixel;
+  return (perByte - 1 - (x % perByte)) * fb.bitsPerPixel;
+}
+
 /**
- * intent: Set a single pixel in the 2-bit packed frame buffer
- * method: Compute byte index and 2-bit shift, then mask and set the level
- * constraint: Each byte holds 4 pixels, MSB-first (pixel 0 at bits 7-6)
+ * intent: Set a single pixel to a native level of the packed frame buffer
+ * method: Compute byte index and bit shift, then mask and set the level
+ * constraint: MSB-first (pixel 0 in the high bits); level is 0..maxNativeLevel
+ */
+export function setNativePixel(fb: FrameBuffer, x: number, y: number, level: number): void {
+  if (x < 0 || x >= fb.width || y < 0 || y >= fb.height) return;
+  const byteIndex = byteIndexOf(fb, x, y);
+  const shift = shiftOf(fb, x);
+  const current = fb.data[byteIndex];
+  if (current == null) return;
+  const max = maxNativeLevel(fb);
+  fb.data[byteIndex] = (current & ~(max << shift)) | ((level & max) << shift);
+}
+
+/**
+ * intent: Set a single pixel to one of the four gray tones
  * level: 0=white, 1=light gray, 2=dark gray, 3=black (default)
  */
 export function setPixel(fb: FrameBuffer, x: number, y: number, level: number = GRAY_BLACK): void {
-  if (x < 0 || x >= fb.width || y < 0 || y >= fb.height) return;
-  const byteWidth = Math.ceil(fb.width / 4);
-  const byteIndex = y * byteWidth + Math.floor(x / 4);
-  const shift = (3 - (x % 4)) * 2;
-  const current = fb.data[byteIndex];
-  if (current == null) return;
-  const mask = 0x03 << shift;
-  fb.data[byteIndex] = (current & ~mask) | ((level & 0x03) << shift);
+  setNativePixel(fb, x, y, level * toneStep(fb));
 }
 
 /**
- * intent: Read a single pixel level from the 2-bit packed frame buffer
- * method: Compute byte index and 2-bit shift, extract the 2-bit value
- * returns: 0=white, 1=light gray, 2=dark gray, 3=black
+ * intent: Read a single pixel from the packed frame buffer
+ * returns: the native level, 0 (white) to maxNativeLevel (black)
  */
 export function getPixel(fb: FrameBuffer, x: number, y: number): number {
   if (x < 0 || x >= fb.width || y < 0 || y >= fb.height) return 0;
-  const byteWidth = Math.ceil(fb.width / 4);
-  const byteIndex = y * byteWidth + Math.floor(x / 4);
-  const shift = (3 - (x % 4)) * 2;
+  const byteIndex = byteIndexOf(fb, x, y);
+  const shift = shiftOf(fb, x);
   const current = fb.data[byteIndex];
   if (current == null) return 0;
-  return (current >> shift) & 0x03;
+  return (current >> shift) & maxNativeLevel(fb);
 }
 
 /**
- * intent: Rotate a 2bpp frame buffer 90° into a NEW buffer with swapped
+ * intent: Rotate a frame buffer 90° into a NEW buffer with swapped
  *   dimensions (W×H → H×W).
  * context: A portrait render is W<H (e.g. 480×800), but the eInk panel is a
  *   fixed landscape raster (e.g. 800×480). Rotating portrait into the panel
@@ -75,14 +102,15 @@ export function rotateFrameBuffer90(fb: FrameBuffer, direction: 'cw' | 'ccw' = '
   const out: FrameBuffer = {
     width: newWidth,
     height: newHeight,
-    data: new Uint8Array(Math.ceil(newWidth / 4) * newHeight),
+    bitsPerPixel: fb.bitsPerPixel,
+    data: new Uint8Array(frameBufferBytes(newWidth, newHeight, fb.bitsPerPixel)),
   };
   for (let dy = 0; dy < newHeight; dy++) {
     for (let dx = 0; dx < newWidth; dx++) {
       // CW: dest(dx,dy) ← src(dy, H-1-dx). CCW: dest(dx,dy) ← src(W-1-dy, dx).
       const sx = direction === 'cw' ? dy : fb.width - 1 - dy;
       const sy = direction === 'cw' ? fb.height - 1 - dx : dx;
-      setPixel(out, dx, dy, getPixel(fb, sx, sy));
+      setNativePixel(out, dx, dy, getPixel(fb, sx, sy));
     }
   }
   return out;
@@ -200,9 +228,10 @@ export function drawRect(
 const AA_THRESHOLD = 0.6;
 
 /**
- * Blit a rasterized glyph bitmap into the frame buffer with 4-level grayscale.
+ * Blit a rasterized glyph bitmap into the frame buffer at its native depth.
  * Coverage (0.0-1.0) maps proportionally to the text color's tonal range
- * (`floor(coverage * level + AA_THRESHOLD)`), so each color gets a real edge ramp.
+ * (`floor(coverage * target + AA_THRESHOLD)`, where target is the tone's native
+ * level), so each color gets a real edge ramp; 4-bit buffers get a finer one.
  * The `level` parameter is the text's target darkness (e.g. GRAY_DARK = dark gray).
  */
 function blitRaster(
@@ -214,6 +243,7 @@ function blitRaster(
   height: number,
   level: number = GRAY_BLACK,
 ): void {
+  const target = level * toneStep(fb);
   for (let row = 0; row < height; row++) {
     for (let col = 0; col < width; col++) {
       const coverage = data[row * width + col] ?? 0;
@@ -222,10 +252,10 @@ function blitRaster(
       // tonal range (e.g. dark-grey text fades white→light→dark), instead of
       // mapping to absolute black and clamping — which flattened the AA for any
       // non-black text. AA_THRESHOLD biases edge weight (crisp ↔ bold).
-      // For GRAY_LIGHT text (level=1) this is binary 0/1 with an effective ~40%
+      // At 2 bits, GRAY_LIGHT text is binary 0/1 with an effective ~40%
       // coverage threshold — an inherent limit of 4-level depth, not a ramp.
-      const gray = Math.min(level, Math.floor(coverage * level + AA_THRESHOLD));
-      if (gray > 0) setPixel(fb, x + col, y + row, gray);
+      const gray = Math.min(target, Math.floor(coverage * target + AA_THRESHOLD));
+      if (gray > 0) setNativePixel(fb, x + col, y + row, gray);
     }
   }
 }

@@ -390,7 +390,7 @@ describe('GET /api/device/:id/frames', () => {
       expect(await res.json()).toEqual({
         error: 'unsupported_panel',
         panel: '1024x600',
-        supported: ['800x480', '920x680'],
+        supported: ['800x480', '1872x1404', '920x680'],
       });
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('"1024x600"'));
       // The bearer-secret device id is never logged in full.

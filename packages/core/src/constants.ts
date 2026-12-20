@@ -12,10 +12,14 @@ import type { DeviceProfile } from './types.js';
 export const DISPLAY_WIDTH = 920;
 export const DISPLAY_HEIGHT = 680;
 
-/** Bytes required to store a 2-bit frame buffer for the given dimensions
- *  (4 horizontal pixels per byte, 2 bits each). */
-export function frameBufferBytes(widthPx: number, heightPx: number): number {
-  return Math.ceil(widthPx / 4) * heightPx;
+/** Bytes required to store a packed frame buffer for the given dimensions.
+ *  Rows are byte-aligned: 4 pixels per byte at 2 bits, 2 per byte at 4 bits. */
+export function frameBufferBytes(
+  widthPx: number,
+  heightPx: number,
+  bitsPerPixel: 2 | 4 = 2,
+): number {
+  return Math.ceil(widthPx / (8 / bitsPerPixel)) * heightPx;
 }
 
 /** Bytes for the default device frame buffer */
@@ -41,6 +45,8 @@ export interface DeviceProfilePreset {
   readonly heightPx: number;
   readonly widthMm: number;
   readonly heightMm: number;
+  /** Frame buffer depth: 2 = 4 gray levels, 4 = 16 gray levels. */
+  readonly bitsPerPixel: 2 | 4;
 }
 
 /** Display resolutions selectable in the web simulator. Add new panels here —
@@ -53,6 +59,16 @@ export const DEVICE_PROFILES: readonly [DeviceProfilePreset, ...DeviceProfilePre
     heightPx: 480,
     widthMm: 163.2,
     heightMm: 97.92,
+    bitsPerPixel: 2,
+  },
+  {
+    id: 'seeed-reterminal-e1003',
+    label: 'Seeed reTerminal E1003 — 10.3" 1872×1404, 16 gray',
+    widthPx: 1872,
+    heightPx: 1404,
+    widthMm: 209.66,
+    heightMm: 157.25,
+    bitsPerPixel: 4,
   },
   {
     id: 'gdeh0576-920x680',
@@ -61,6 +77,7 @@ export const DEVICE_PROFILES: readonly [DeviceProfilePreset, ...DeviceProfilePre
     heightPx: 680,
     widthMm: 117.7,
     heightMm: 87.0,
+    bitsPerPixel: 2,
   },
 ];
 
