@@ -42,13 +42,13 @@
     "mint": "node dist/mint-cli.js"
   },
   "dependencies": {
-    "@hono/node-server": "^1.19.19",
+    "@hono/node-server": "^1.19.20",
     "@infobento/core": "*",
     "@infobento/data": "*",
     "@infobento/renderer": "*",
     "@simplewebauthn/server": "^13.3.3",
     "better-sqlite3": "^12.11.1",
-    "hono": "^4.13.24",
+    "hono": "^4.13.27",
     "jose": "^6.3.1"
   },
   "devDependencies": {
