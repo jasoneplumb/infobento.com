@@ -604,3 +604,67 @@ describe('hydrateConfig — holidays', () => {
     expect(box.config?.data).toBeUndefined();
   });
 });
+
+describe('hydrateConfig — a different pick for each box of a type (#333)', () => {
+  /** A provider that hands out `texts` in order, repeating from the start. */
+  function cycling(texts: readonly string[]) {
+    let calls = 0;
+    return vi.fn(async () => texts[calls++ % texts.length] ?? '');
+  }
+
+  function quoteBox(id: string, tags?: string) {
+    return { id, type: 'quote', config: { type: 'quote', text: `seed-${id}`, author: '', tags } };
+  }
+
+  function frame(...boxes: unknown[]): BentoConfig {
+    return { boxes, refreshesPerDay: 1 } as BentoConfig;
+  }
+
+  function texts(config: BentoConfig): unknown[] {
+    return config.boxes.map((b) => (b.config as { text?: string } | undefined)?.text);
+  }
+
+  it('redraws until same-filter quote boxes differ', async () => {
+    const next = cycling(['A', 'A', 'B']);
+    const out = await hydrateConfig(
+      frame(quoteBox('1'), quoteBox('2')),
+      deps({ fetchQuote: async () => ({ text: await next(), author: 'x' }) }),
+    );
+    expect(texts(out)).toEqual(['A', 'B']);
+  });
+
+  it('keeps boxes with different filters apart when both draw the same quote', async () => {
+    const byTag: Record<string, () => Promise<string>> = {
+      wisdom: cycling(['A', 'B']),
+      love: cycling(['A', 'C']),
+    };
+    const out = await hydrateConfig(
+      frame(quoteBox('1', 'wisdom'), quoteBox('2', 'love')),
+      deps({ fetchQuote: async (tags) => ({ text: await byTag[tags]!(), author: 'x' }) }),
+    );
+    expect(texts(out)).toEqual(['A', 'C']);
+  });
+
+  it('gives each onthisday box its own entry', async () => {
+    const next = cycling(['A', 'B', 'C']);
+    const box = (id: string) => ({
+      id,
+      type: 'onthisday',
+      config: { type: 'onthisday', text: 'seed', year: '1', category: 'events' },
+    });
+    const out = await hydrateConfig(
+      frame(box('1'), box('2'), box('3')),
+      deps({
+        fetchOnThisDay: async (category) => ({ text: await next(), year: '2000', category }),
+      }),
+    );
+    expect(texts(out)).toEqual(['A', 'B', 'C']);
+  });
+
+  it('keeps the baked text, after bounded draws, when the pool is too small', async () => {
+    const fetchQuote = vi.fn(async () => ({ text: 'only', author: 'x' }));
+    const out = await hydrateConfig(frame(quoteBox('1'), quoteBox('2')), deps({ fetchQuote }));
+    expect(texts(out)).toEqual(['only', 'seed-2']);
+    expect(fetchQuote.mock.calls.length).toBeLessThanOrEqual(4);
+  });
+});

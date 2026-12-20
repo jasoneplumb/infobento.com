@@ -8,7 +8,8 @@
  *   fetch degrades gracefully: data-bearing boxes drop to `undefined` (renderer
  *   placeholder); text-bearing boxes (horoscope/onthisday) keep their last baked
  *   value, since the renderer feeds `config.text` straight into the layout and a
- *   day-old reading beats a blank panel.
+ *   day-old reading beats a blank panel. Quote and onthisday boxes are resolved
+ *   together, so no two of them on one frame show the same pick.
  */
 
 import type {
@@ -169,7 +170,11 @@ function resolveCached<T>(
  */
 export async function hydrateConfig(config: BentoConfig, deps: HydrateDeps): Promise<BentoConfig> {
   const ttlOf = (baseTtlMs: number): number => effectiveTtlMs(baseTtlMs, config.refreshesPerDay);
-  const boxes = await Promise.all(config.boxes.map((box) => hydrateBox(box, deps, ttlOf)));
+  const [live, picked] = await Promise.all([
+    Promise.all(config.boxes.map((box) => hydrateBox(box, deps, ttlOf))),
+    hydratePicks(config.boxes, deps, ttlOf),
+  ]);
+  const boxes = live.map((box, i) => picked[i] ?? box);
   return {
     ...config,
     boxes: await resolveDateOffsets(boxes, (city) => offsetForCity(city, deps)),
@@ -332,38 +337,6 @@ async function hydrateBox(
       if (!res) return box;
       return { ...box, config: { ...box.config, text: res.text, date: res.date } };
     }
-    case 'onthisday': {
-      if (!box.config) return box;
-      // `category` is the user's request param (events/births/.../all); preserve
-      // it — only the entry text + year are refreshed, never the request itself.
-      const category = box.config.category ?? 'events';
-      const res = await resolveCached<OnThisDayResult>(
-        deps,
-        `onthisday:${category}`,
-        ttlOf(ONTHISDAY_TTL_MS),
-        `onthisday "${category}"`,
-        () => deps.fetchOnThisDay(category),
-      );
-      if (!res) return box;
-      return { ...box, config: { ...box.config, text: res.text, year: res.year } };
-    }
-    case 'quote': {
-      if (!box.config) return box;
-      // Always-random (per product decision): the baked text is a discardable
-      // seed re-fetched with the persisted tag filter on every pull. Key by tags
-      // so the wake-herd collapses to one upstream call per filter per window.
-      const tags = box.config.tags ?? '';
-      const res = await resolveCached<QuoteResult>(
-        deps,
-        `quote:${tags.toLowerCase()}`,
-        ttlOf(QUOTE_TTL_MS),
-        `quote "${tags || 'any'}"`,
-        () => deps.fetchQuote(tags),
-      );
-      // Keep the baked quote on failure — `text` is required by the renderer.
-      if (!res) return box;
-      return { ...box, config: { ...box.config, text: res.text, author: res.author } };
-    }
     case 'holidays': {
       if (!box.config) return box;
       const code = box.config.countryCode.trim().toUpperCase();
@@ -384,8 +357,127 @@ async function hydrateBox(
     default:
       // Non-live boxes (text/qr/date/moon/countdown/progress) hold
       // user-authored or clock-derived content — nothing to re-fetch.
+      // Quote and onthisday boxes are handled by hydratePicks.
       return box;
   }
+}
+
+/** Rounds of drawing before settling for fewer distinct picks than asked for. */
+const MAX_DRAW_ROUNDS = 3;
+
+/**
+ * Draw up to `count` picks with different texts from a random provider. A small
+ * pool (a rare tag) can yield fewer; `null` when nothing could be drawn.
+ */
+async function drawDistinct<T extends { readonly text: string }>(
+  count: number,
+  draw: () => Promise<T | null>,
+): Promise<readonly T[] | null> {
+  const picks = new Map<string, T>();
+  for (let round = 0; round < MAX_DRAW_ROUNDS && picks.size < count; round++) {
+    const drawn = await Promise.all(Array.from({ length: count - picks.size }, draw));
+    for (const pick of drawn) if (pick) picks.set(pick.text, pick);
+    if (drawn.every((pick) => pick === null)) break;
+  }
+  return picks.size > 0 ? [...picks.values()] : null;
+}
+
+/** One possible content for a pick box: its text, and the box showing it. */
+interface Candidate {
+  readonly text: string;
+  readonly box: BentoBox;
+}
+
+/**
+ * Draw `count` distinct picks through the shared cache (one entry per filter and
+ * count, so the wake-herd still collapses) and show each in a copy of the box.
+ */
+async function drawCandidates<T extends { readonly text: string }>(
+  deps: HydrateDeps,
+  filterKey: string,
+  count: number,
+  ttlMs: number,
+  label: string,
+  draw: () => Promise<T | null>,
+  show: (pick: T) => BentoBox,
+): Promise<readonly Candidate[]> {
+  const picks = await resolveCached<readonly T[]>(
+    deps,
+    count > 1 ? `${filterKey}#${String(count)}` : filterKey,
+    ttlMs,
+    label,
+    () => drawDistinct(count, draw),
+  );
+  return (picks ?? []).map((pick) => ({ text: pick.text, box: show(pick) }));
+}
+
+/**
+ * The picks a quote or onthisday box can choose from; empty for other types and
+ * on fetch failure. `count` is how many boxes of this type share the frame, so a
+ * box always has an unused pick however many of the others share its filter.
+ */
+function candidatesFor(
+  box: BentoBox,
+  count: number,
+  deps: HydrateDeps,
+  ttlOf: (baseTtlMs: number) => number,
+): Promise<readonly Candidate[]> {
+  if (box.type === 'quote' && box.config) {
+    const { config } = box;
+    // Always-random (per product decision): the baked text is a discardable
+    // seed re-fetched with the persisted tag filter on every pull.
+    const tags = config.tags ?? '';
+    return drawCandidates<QuoteResult>(
+      deps,
+      `quote:${tags.toLowerCase()}`,
+      count,
+      ttlOf(QUOTE_TTL_MS),
+      `quote "${tags || 'any'}"`,
+      () => deps.fetchQuote(tags),
+      ({ text, author }) => ({ ...box, config: { ...config, text, author } }),
+    );
+  }
+
+  if (box.type === 'onthisday' && box.config) {
+    const { config } = box;
+    // `category` is the user's request param (events/births/.../all); preserve
+    // it — only the entry text + year are refreshed, never the request itself.
+    const category = config.category ?? 'events';
+    return drawCandidates<OnThisDayResult>(
+      deps,
+      `onthisday:${category}`,
+      count,
+      ttlOf(ONTHISDAY_TTL_MS),
+      `onthisday "${category}"`,
+      () => deps.fetchOnThisDay(category),
+      ({ text, year }) => ({ ...box, config: { ...config, text, year } }),
+    );
+  }
+
+  return Promise.resolve([]);
+}
+
+/**
+ * Give each quote and onthisday box its own pick, in layout order. An entry is
+ * `undefined` for other boxes, and where no unused pick is available — the box
+ * then keeps its baked text, which the renderer requires.
+ */
+async function hydratePicks(
+  boxes: readonly BentoBox[],
+  deps: HydrateDeps,
+  ttlOf: (baseTtlMs: number) => number,
+): Promise<readonly (BentoBox | undefined)[]> {
+  const countOf = (type: BentoBox['type']): number => boxes.filter((b) => b.type === type).length;
+  const candidates = await Promise.all(
+    boxes.map((box) => candidatesFor(box, countOf(box.type), deps, ttlOf)),
+  );
+  const used = new Set<string>();
+  return boxes.map((_, i) => {
+    const pick = candidates[i]?.find((c) => !used.has(c.text));
+    if (!pick) return undefined;
+    used.add(pick.text);
+    return pick.box;
+  });
 }
 
 let sharedCache: Cache | undefined;
