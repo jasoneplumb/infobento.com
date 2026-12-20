@@ -121,6 +121,7 @@ app.post('/api/render', async (c) => {
       'Content-Type': 'application/octet-stream',
       'X-Frame-Width': String(frame.width),
       'X-Frame-Height': String(frame.height),
+      'X-Frame-BitsPerPixel': String(frame.bitsPerPixel),
     },
   });
 });
@@ -700,6 +701,7 @@ app.get('/api/device/:id/frame', async (c) => {
   headers['Content-Length'] = String(result.data.byteLength);
   headers['X-Frame-Width'] = String(result.width);
   headers['X-Frame-Height'] = String(result.height);
+  headers['X-Frame-BitsPerPixel'] = String(result.bitsPerPixel);
   return new Response(result.data as unknown as BodyInit, { status: 200, headers });
 });
 
@@ -736,9 +738,11 @@ app.get('/api/device/:id/frames', async (c) => {
   headers['X-Frame-Landscape-Width'] = String(landscape.width);
   headers['X-Frame-Landscape-Height'] = String(landscape.height);
   headers['X-Frame-Landscape-Bytes'] = String(landscape.data.byteLength);
+  headers['X-Frame-Landscape-BitsPerPixel'] = String(landscape.bitsPerPixel);
   headers['X-Frame-Portrait-Width'] = String(portrait.width);
   headers['X-Frame-Portrait-Height'] = String(portrait.height);
   headers['X-Frame-Portrait-Bytes'] = String(portrait.data.byteLength);
+  headers['X-Frame-Portrait-BitsPerPixel'] = String(portrait.bitsPerPixel);
   return new Response(body as unknown as BodyInit, { status: 200, headers });
 });
 

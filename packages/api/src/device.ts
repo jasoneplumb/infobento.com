@@ -35,16 +35,19 @@ export type DeviceFrameResult =
       readonly data: Uint8Array;
       readonly width: number;
       readonly height: number;
+      readonly bitsPerPixel: 2 | 4;
     } & FrameFreshness)
   | ({ readonly status: 304 } & FrameFreshness)
   | { readonly status: 404 }
   | { readonly status: 500; readonly error: string };
 
-/** One rendered orientation's payload — the raw 2bpp buffer and its dimensions. */
+/** One rendered orientation's payload — the raw packed buffer, its dimensions and depth. */
 export interface FramePayload {
   readonly data: Uint8Array;
   readonly width: number;
   readonly height: number;
+  /** 2 = 4 gray levels, 4 = 16 gray levels (the E1003). */
+  readonly bitsPerPixel: 2 | 4;
 }
 
 /**
@@ -321,6 +324,7 @@ export async function getDeviceFrameForPull(
     data: fb.data,
     width: fb.width,
     height: fb.height,
+    bitsPerPixel: fb.bitsPerPixel,
     lastModifiedMs: r.lastModifiedMs,
     etag: r.etag,
     refreshIntervalSec: r.refreshIntervalSec,
@@ -351,6 +355,7 @@ export async function getDeviceFramesForPull(
     data: fb.data,
     width: fb.width,
     height: fb.height,
+    bitsPerPixel: fb.bitsPerPixel,
   });
   return {
     status: 200,

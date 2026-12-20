@@ -325,8 +325,22 @@ describe('GET /api/device/:id/frames', () => {
     expect(res.headers.get('X-Frame-Portrait-Bytes')).toBe('96000');
     expect(res.headers.get('X-Frame-Landscape-Width')).toBe('800');
     expect(res.headers.get('X-Frame-Landscape-Height')).toBe('480');
+    expect(res.headers.get('X-Frame-Landscape-BitsPerPixel')).toBe('2');
+    expect(res.headers.get('X-Frame-Portrait-BitsPerPixel')).toBe('2');
     expect(res.headers.get('ETag')).toMatch(/^"\d+-800x480-both"$/);
     expect(res.headers.get('Vary')).toBe('X-Panel');
+  });
+
+  it('declares 4 bits per pixel for the E1003 and sizes both halves to match', async () => {
+    const id = seedDevice('PANEL5');
+    const res = await app.request(`/api/device/${id}/frames`, {
+      headers: { 'X-Panel': '1872x1404' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('X-Frame-Landscape-BitsPerPixel')).toBe('4');
+    expect(res.headers.get('X-Frame-Portrait-BitsPerPixel')).toBe('4');
+    expect(res.headers.get('X-Frame-Landscape-Bytes')).toBe(String((1872 / 2) * 1404));
+    expect(res.headers.get('X-Frame-Portrait-Bytes')).toBe(String((1872 / 2) * 1404));
   });
 
   it('304s a matching If-None-Match, but not one issued for another panel size', async () => {
@@ -360,6 +374,7 @@ describe('GET /api/device/:id/frames', () => {
       expect(res.status).toBe(200);
       expect(res.headers.get('X-Frame-Width')).toBe('800');
       expect(res.headers.get('X-Frame-Height')).toBe('480');
+      expect(res.headers.get('X-Frame-BitsPerPixel')).toBe('2');
       expect(res.headers.get('Content-Length')).toBe('96000');
       expect(res.headers.get('Vary')).toBe('X-Panel');
       const etag = res.headers.get('ETag') ?? '';

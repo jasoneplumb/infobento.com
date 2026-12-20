@@ -399,6 +399,24 @@ describe('frame pulls with a declared panel (#288)', () => {
     // 800 x 480 at 2bpp = the firmware's IB_FRAME_LEN.
     expect(r.landscape.data.byteLength).toBe(96_000);
     expect(r.portrait.data.byteLength).toBe(96_000);
+    expect(r.landscape.bitsPerPixel).toBe(2);
+    expect(r.portrait.bitsPerPixel).toBe(2);
+  });
+
+  it('packs the E1003 at 4 bits per pixel and says so', async () => {
+    const { id } = seedDeviceWithConfig(db);
+    const r = await getDeviceFramesForPull(
+      db,
+      id,
+      { panel: { widthPx: 1872, heightPx: 1404 } },
+      makeDeps(),
+    );
+    expect(r.status).toBe(200);
+    if (r.status !== 200) throw new Error('unreachable');
+    expect(r.landscape).toMatchObject({ width: 1872, height: 1404, bitsPerPixel: 4 });
+    expect(r.portrait).toMatchObject({ width: 1872, height: 1404, bitsPerPixel: 4 });
+    expect(r.landscape.data.byteLength).toBe((1872 / 2) * 1404);
+    expect(r.portrait.data.byteLength).toBe((1872 / 2) * 1404);
   });
 
   it('overrides a stored config width/height that disagrees with the hardware', async () => {
