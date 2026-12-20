@@ -91,6 +91,7 @@ static_assert(IB_FULL_CLEAR_EVERY >= 2 && IB_FULL_CLEAR_EVERY <= 65535, "must fi
 #define ORIENT_FILE "/frames.bin"
 #define ORIENT_TMP "/frames.tmp"
 #define SHOWN_FILE "/shown.bin"  // copy of the frame on the panel, renderer levels
+#define SHOWN_OLD "/shown.old"   // SHOWN_FILE while a draw is replacing it
 #define ORIENT_LANDSCAPE 0
 #define ORIENT_PORTRAIT 1
 
@@ -277,14 +278,29 @@ bool loadStepLUTs(uint8_t select, uint8_t frames) {
 // the KK slot (GRAY_BLACK), the rest to WW (GRAY_WHITE). A threshold above
 // GRAY_BLACK gives a blank frame.
 #define UPLOAD_BLANK (GRAY_BLACK + 1)
-// fb is the panel canvas, already NOT-ed by drawFrame.
-void uploadFrame(const uint8_t* fb, uint8_t threshold) {
+// fb is the panel canvas, already NOT-ed by drawFrame. With `saved` (a frame file
+// in renderer levels) the rows are streamed from it, NOT-ed here, and fb is unused:
+// the whole frame never has to fit in RAM next to g_fb. Returns false if a row of
+// `saved` cannot be read (the upload is abandoned).
+bool uploadFrame(const uint8_t* fb, uint8_t threshold, File* saved = nullptr) {
   const uint32_t bpr = EPD_W / 4;
+  uint8_t rowBuf[EPD_W / 4];
   for (uint8_t plane = 0; plane < 2; plane++) {
+    if (saved) saved->seek(0);
     writeCommand(plane == 0 ? 0x10 : 0x13);
     hspi.beginTransaction(spiSet); digitalWrite(EPD_CS_PIN, LOW);
     for (uint16_t row = 0; row < EPD_H; row++) {
-      const uint8_t* rp = fb + uint32_t(row) * bpr;
+      const uint8_t* rp;
+      if (saved) {
+        if (saved->read(rowBuf, bpr) != bpr) {
+          digitalWrite(EPD_CS_PIN, HIGH); hspi.endTransaction();
+          return false;
+        }
+        for (uint32_t i = 0; i < bpr; i++) rowBuf[i] = ~rowBuf[i];
+        rp = rowBuf;
+      } else {
+        rp = fb + uint32_t(row) * bpr;
+      }
       for (uint16_t c8 = 0; c8 < EPD_W/8; c8++) {
         uint8_t out = 0;
         for (uint8_t b = 0; b < 8; b++) {
@@ -300,17 +316,19 @@ void uploadFrame(const uint8_t* fb, uint8_t threshold) {
     }
     digitalWrite(EPD_CS_PIN, HIGH); hspi.endTransaction();
   }
+  return true;
 }
 bool refreshDisplay() { writeCommand(0x12); delay(100); return checkBusy(); }
 // Wait for BUSY low before power-off too: an aborted refresh can get here mid-waveform.
 void sleepDisplay() { checkBusy(); writeCommand(0x02); checkBusy(); writeCommand(0x07); writeData(0xA5); }
 
 #if IB_SHADE_REFRESH
-// One drive pass on the pixels of fb at `shade` or darker.
-bool shadeStep(const uint8_t* fb, int shade, uint8_t select) {
+// One drive pass on the pixels of the frame (fb, or `saved` streamed from flash)
+// at `shade` or darker.
+bool shadeStep(const uint8_t* fb, int shade, uint8_t select, File* saved = nullptr) {
   const uint8_t* frames = select == LUT_DRIVE_WHITE ? UNSHADE_STEP_FRAMES : SHADE_STEP_FRAMES;
   if (!loadStepLUTs(select, frames[shade - GRAY_WHITE - 1])) return false;
-  uploadFrame(fb, (uint8_t)shade);
+  if (!uploadFrame(fb, (uint8_t)shade, saved)) return false;
   return refreshDisplay();
 }
 // The stock waveform on a blank frame: the full clear, with its flash.
@@ -319,11 +337,12 @@ bool flashClear() {
   uploadFrame(g_fb, UPLOAD_BLANK);
   return refreshDisplay();
 }
-// Undo the darken passes on the frame now on the panel, last step first.
-bool unshade(const uint8_t* shown) {
+// Undo the darken passes on the frame now on the panel (the saved copy, streamed
+// from flash), last step first.
+bool unshade(File& shown) {
   for (int shade = GRAY_BLACK; shade > GRAY_WHITE; shade--) {
-    if (!shadeStep(shown, shade, LUT_DRIVE_WHITE)) {
-      Serial.printf("[IB] WARN: unshade %d BUSY timeout\n", shade);
+    if (!shadeStep(nullptr, shade, LUT_DRIVE_WHITE, &shown)) {
+      Serial.printf("[IB] WARN: unshade %d failed (BUSY timeout or unreadable saved frame)\n", shade);
       return false;
     }
     Serial.printf("[IB] unshade %d\n", shade);
@@ -333,8 +352,8 @@ bool unshade(const uint8_t* shown) {
 // Clear (unshade `shown`, or flash when it is null), then darken light gray or
 // darker, dark gray or darker, then black. Stops at the first BUSY timeout:
 // never reload LUTs or re-trigger 0x12 on a busy panel.
-bool refreshByShade(const uint8_t* shown) {
-  if (!(shown ? unshade(shown) : flashClear())) {
+bool refreshByShade(File* shown) {
+  if (!(shown ? unshade(*shown) : flashClear())) {
     Serial.println("[IB] WARN: clear BUSY timeout -> abort shade refresh");
     return false;
   }
@@ -348,24 +367,20 @@ bool refreshByShade(const uint8_t* shown) {
   }
   return true;
 }
-// The frame on the panel as a panel canvas (NOT-ed), or null if a flash is due
-// or it cannot be read. Caller frees.
-uint8_t* loadShown() {
-  if (!g_flashlessLeft) return nullptr;
-  File f = LittleFS.open(SHOWN_FILE, "r");
-  if (!f) return nullptr;
-  uint8_t* buf = nullptr;
-  if (f.size() != (size_t)IB_FRAME_LEN) {
+// The saved copy of the frame on the panel, open for streaming, or an invalid File
+// if a flash is due or it cannot be read. The record is moved aside first, so a
+// reset or a failed draw leaves no copy that no longer matches the panel; the caller
+// closes the File and removes SHOWN_OLD once the draw is over.
+File openShown() {
+  LittleFS.remove(SHOWN_OLD);
+  if (!LittleFS.rename(SHOWN_FILE, SHOWN_OLD)) return File();
+  if (!g_flashlessLeft) return File();
+  File f = LittleFS.open(SHOWN_OLD, "r");
+  if (f && f.size() != (size_t)IB_FRAME_LEN) {
     Serial.println("[IB] WARN: saved frame has the wrong size -> flash clear");
-  } else if (!(buf = (uint8_t*)malloc(IB_FRAME_LEN))) {
-    Serial.println("[IB] WARN: no memory for the saved frame -> flash clear");
-  } else if (f.read(buf, IB_FRAME_LEN) != IB_FRAME_LEN) {
-    Serial.println("[IB] WARN: saved frame read failed -> flash clear");
-    free(buf); buf = nullptr;
+    f.close();
   }
-  f.close();
-  if (buf) for (uint32_t i = 0; i < IB_FRAME_LEN; i++) buf[i] = ~buf[i];
-  return buf;
+  return f;
 }
 // Record what the panel shows, in renderer levels. Turns g_fb from panel canvas
 // back into renderer levels in place, whether or not the write succeeds.
@@ -383,17 +398,16 @@ bool saveShown() {
 // Mutates g_fb in place: refill it before drawing it again. Returns false if
 // the refresh stopped on a BUSY timeout (the panel may show a partial image).
 bool drawFrame() {
+  Serial.printf("[IB] heap: %u free, %u largest block\n", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
   for (uint32_t i = 0; i < IB_FRAME_LEN; i++) g_fb[i] = ~g_fb[i];
   unsigned long t0 = millis();
   initGrayMode();
 #if IB_SHADE_REFRESH
-  uint8_t* shown = loadShown();
-  // Forget the record while the panel is changing: a reset or a failed draw
-  // must not leave a copy that no longer matches.
-  LittleFS.remove(SHOWN_FILE);
-  bool ok = refreshByShade(shown);
+  File shown = openShown();
   const bool flashed = !shown;
-  free(shown);
+  bool ok = refreshByShade(flashed ? nullptr : &shown);
+  shown.close();
+  LittleFS.remove(SHOWN_OLD);
 #else
   bool ok = loadGrayLUTs();  // original order: LUTs, then RAM, then refresh
   if (ok) {
