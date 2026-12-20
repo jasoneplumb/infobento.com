@@ -262,8 +262,6 @@ main {
     border-right: 1px solid #111;
     width: 50%;
     max-width: 700px;
-    /* Scroll (don't clip) when a physical-size preview — e.g. the 7.5" panel
-       in landscape (~925px) — is wider than the cell. */
     overflow: auto;
     flex-shrink: 0;
   }
@@ -278,6 +276,10 @@ main {
   flex-direction: column;
   gap: 16px;
   align-items: flex-start;
+  /* Take the cell's width, not the preview's, so the panel's max-width below
+     has something to cap against. */
+  align-self: stretch;
+  min-width: 0;
 }
 
 .eink-preview-pair {

@@ -1,5 +1,5 @@
 /**
- * Intent: Convert 2-bit frame buffers to PNG images for preview and testing
+ * Intent: Convert packed grayscale frame buffers to PNG images for preview and testing
  * Context: Called by /api/preview endpoint and used for visual verification
  * Pattern: Pure function — FrameBuffer in, PNG Uint8Array out
  * Future: Add color themes (dark mode inversion), configurable scale
@@ -7,12 +7,10 @@
 
 import { PNG } from 'pngjs';
 import type { FrameBuffer } from './types.js';
-
-/** Map 2-bit gray level (0-3) to 8-bit grayscale value */
-const GRAY_LUT = [0xff, 0xaa, 0x55, 0x00] as const;
+import { getPixel, maxNativeLevel } from './draw.js';
 
 /**
- * intent: Convert a 2-bit frame buffer to a scaled PNG image
+ * intent: Convert a frame buffer to a scaled PNG image
  * method: Expand each source pixel to a scale×scale block of grayscale pixels
  * effect: Output PNG dimensions are (fb.width * scale) × (fb.height * scale)
  */
@@ -24,16 +22,12 @@ export function frameToPng(fb: FrameBuffer, scale = 3): Uint8Array {
   const outHeight = fb.height * scale;
   const png = new PNG({ width: outWidth, height: outHeight, colorType: 0 });
 
-  const byteWidth = Math.ceil(fb.width / 4);
+  // 8-bit step per native level: 0x55 at 2 bits, 0x11 at 4 bits.
+  const grayStep = 0xff / maxNativeLevel(fb);
 
   for (let srcY = 0; srcY < fb.height; srcY++) {
     for (let srcX = 0; srcX < fb.width; srcX++) {
-      const byteIndex = srcY * byteWidth + Math.floor(srcX / 4);
-      const shift = (3 - (srcX % 4)) * 2;
-      const srcByte = fb.data[byteIndex];
-      const level = srcByte != null ? (srcByte >> shift) & 0x03 : 0;
-
-      const gray = GRAY_LUT[level] ?? 0xff;
+      const gray = 0xff - getPixel(fb, srcX, srcY) * grayStep;
 
       // Fill scale×scale block in output
       for (let dy = 0; dy < scale; dy++) {

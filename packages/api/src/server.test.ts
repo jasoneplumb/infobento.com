@@ -325,8 +325,23 @@ describe('GET /api/device/:id/frames', () => {
     expect(res.headers.get('X-Frame-Portrait-Bytes')).toBe('96000');
     expect(res.headers.get('X-Frame-Landscape-Width')).toBe('800');
     expect(res.headers.get('X-Frame-Landscape-Height')).toBe('480');
+    expect(res.headers.get('X-Frame-Landscape-BitsPerPixel')).toBe('2');
+    expect(res.headers.get('X-Frame-Portrait-BitsPerPixel')).toBe('2');
     expect(res.headers.get('ETag')).toMatch(/^"\d+-800x480-both"$/);
     expect(res.headers.get('Vary')).toBe('X-Panel');
+  });
+
+  it('declares 4 bits per pixel for the E1003 and sizes both halves to match', async () => {
+    const id = seedDevice('PANEL5');
+    const res = await app.request(`/api/device/${id}/frames`, {
+      headers: { 'X-Panel': '1872x1404' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('X-Frame-Landscape-BitsPerPixel')).toBe('4');
+    expect(res.headers.get('X-Frame-Portrait-BitsPerPixel')).toBe('4');
+    // Portrait is delivered rotated into the landscape raster: same size.
+    expect(res.headers.get('X-Frame-Landscape-Bytes')).toBe(String((1872 / 2) * 1404));
+    expect(res.headers.get('X-Frame-Portrait-Bytes')).toBe(String((1872 / 2) * 1404));
   });
 
   it('304s a matching If-None-Match, but not one issued for another panel size', async () => {
@@ -360,6 +375,7 @@ describe('GET /api/device/:id/frames', () => {
       expect(res.status).toBe(200);
       expect(res.headers.get('X-Frame-Width')).toBe('800');
       expect(res.headers.get('X-Frame-Height')).toBe('480');
+      expect(res.headers.get('X-Frame-BitsPerPixel')).toBe('2');
       expect(res.headers.get('Content-Length')).toBe('96000');
       expect(res.headers.get('Vary')).toBe('X-Panel');
       const etag = res.headers.get('ETag') ?? '';
@@ -390,7 +406,7 @@ describe('GET /api/device/:id/frames', () => {
       expect(await res.json()).toEqual({
         error: 'unsupported_panel',
         panel: '1024x600',
-        supported: ['800x480', '920x680'],
+        supported: ['800x480', '1872x1404', '920x680'],
       });
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('"1024x600"'));
       // The bearer-secret device id is never logged in full.

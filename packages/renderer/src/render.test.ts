@@ -211,3 +211,21 @@ describe('createFrameBuffer', () => {
     expect(fb.data.every((b) => b === 0)).toBe(true);
   });
 });
+
+describe('corner blend on 16-level panels', () => {
+  it('blends with floor: reaches level 5, which rounding skipped, and never exceeds 8', () => {
+    const fb = render({
+      boxes: [{ id: '1', type: 'text', label: '', config: { type: 'text', text: '' } }],
+      refreshesPerDay: 1,
+      showHeaders: false,
+      width: 1872,
+      height: 1404,
+    });
+    const levels = new Set<number>();
+    for (const byte of fb.data) levels.add(byte >> 4).add(byte & 0x0f);
+    // White inside (0), the dark field (10), and the corner blend between them.
+    const blend = [...levels].filter((level) => level !== 0 && level !== 10);
+    expect(blend).toContain(5);
+    expect(Math.max(...blend)).toBe(8);
+  });
+});
