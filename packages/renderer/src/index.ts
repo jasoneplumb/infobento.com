@@ -346,6 +346,8 @@ export function render(config: BentoConfig, device?: DeviceProfile): FrameBuffer
     fb.data.fill(0xaa);
   }
 
+  // Native level of the dark field, the top of the 4-bit corner blend.
+  const fieldLevel = (GRAY_DARK * maxNativeLevel(fb)) / GRAY_BLACK;
   const radiusLevel = config.cornerRadius ?? 3;
   const cornerRadius = radiusLevel * 4; // 0=0px, 3=12px (default), 5=20px
   const SS = 3; // 3×3 supersampling for smooth rounded-corner coverage
@@ -376,8 +378,7 @@ export function render(config: BentoConfig, device?: DeviceProfile): FrameBuffer
           setPixel(fb, x + px, y + py, GRAY_LIGHT);
         } else {
           // Enough depth to blend the field into white by coverage.
-          const field = (GRAY_DARK * maxNativeLevel(fb)) / GRAY_BLACK;
-          setNativePixel(fb, x + px, y + py, Math.round(field * (1 - inside / (SS * SS))));
+          setNativePixel(fb, x + px, y + py, Math.round(fieldLevel * (1 - inside / (SS * SS))));
         }
       }
     }

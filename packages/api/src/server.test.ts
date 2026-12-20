@@ -339,6 +339,7 @@ describe('GET /api/device/:id/frames', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('X-Frame-Landscape-BitsPerPixel')).toBe('4');
     expect(res.headers.get('X-Frame-Portrait-BitsPerPixel')).toBe('4');
+    // Portrait is delivered rotated into the landscape raster: same size.
     expect(res.headers.get('X-Frame-Landscape-Bytes')).toBe(String((1872 / 2) * 1404));
     expect(res.headers.get('X-Frame-Portrait-Bytes')).toBe(String((1872 / 2) * 1404));
   });

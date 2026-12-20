@@ -4,6 +4,7 @@ import {
   DISPLAY_HEIGHT,
   DEFAULT_DEVICE,
   DEFAULT_FRAME_BYTES,
+  DEVICE_PROFILES,
   frameBufferBytes,
 } from './index.js';
 
@@ -29,5 +30,18 @@ describe('core constants', () => {
     expect(frameBufferBytes(5, 1)).toBe(2); // rounds up to next byte
     expect(frameBufferBytes(8, 1)).toBe(2);
     expect(DEFAULT_FRAME_BYTES).toBe(frameBufferBytes(DISPLAY_WIDTH, DISPLAY_HEIGHT));
+  });
+});
+
+describe('DEVICE_PROFILES', () => {
+  it('stores every panel landscape-first, which the renderer relies on to find its depth', () => {
+    for (const profile of DEVICE_PROFILES) {
+      expect(profile.widthPx, profile.id).toBeGreaterThanOrEqual(profile.heightPx);
+    }
+  });
+
+  it('sizes a 4-bit frame buffer at two pixels per byte', () => {
+    expect(frameBufferBytes(1872, 1404, 4)).toBe((1872 / 2) * 1404);
+    expect(frameBufferBytes(5, 1, 4)).toBe(3); // rounds up to the next byte
   });
 });

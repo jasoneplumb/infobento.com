@@ -3,6 +3,7 @@ import { createFrameBuffer } from './index.js';
 import {
   setPixel,
   getPixel,
+  setNativePixel,
   drawHLine,
   drawRect,
   drawChar,
@@ -204,5 +205,35 @@ describe('rotateFrameBuffer90', () => {
     expect(getPixel(back, 5, 1)).toBe(GRAY_DARK);
     expect(getPixel(back, 0, 3)).toBe(GRAY_BLACK);
     expect(Array.from(back.data)).toEqual(Array.from(src.data));
+  });
+});
+
+describe('4-bit frame buffers', () => {
+  // 1872x1404 is the E1003: createFrameBuffer packs it at 4 bits per pixel.
+  const e1003 = { widthPx: 1872, heightPx: 1404, deviceId: '' };
+
+  it('maps each gray tone onto five native levels', () => {
+    const fb = createFrameBuffer(e1003);
+    expect(fb.bitsPerPixel).toBe(4);
+    setPixel(fb, 0, 0, GRAY_LIGHT);
+    setPixel(fb, 1, 0, GRAY_DARK);
+    setPixel(fb, 2, 0, GRAY_BLACK);
+    expect([0, 1, 2, 3].map((x) => getPixel(fb, x, 0))).toEqual([5, 10, 15, 0]);
+  });
+
+  it('keeps neighbouring pixels apart and round-trips every native level', () => {
+    const fb = createFrameBuffer({ widthPx: 5, heightPx: 2, deviceId: '' });
+    const odd = { ...fb, bitsPerPixel: 4 as const, data: new Uint8Array(3 * 2) };
+    for (let x = 0; x < 5; x++) setNativePixel(odd, x, 1, 15 - x);
+    expect([0, 1, 2, 3, 4].map((x) => getPixel(odd, x, 1))).toEqual([15, 14, 13, 12, 11]);
+    expect([0, 1, 2, 3, 4].map((x) => getPixel(odd, x, 0))).toEqual([0, 0, 0, 0, 0]);
+  });
+
+  it('rotates native levels without remapping them', () => {
+    const src = createFrameBuffer(e1003);
+    setNativePixel(src, 7, 3, 9);
+    const out = rotateFrameBuffer90(src, 'cw');
+    expect(out.bitsPerPixel).toBe(4);
+    expect(getPixel(out, 1404 - 1 - 3, 7)).toBe(9);
   });
 });

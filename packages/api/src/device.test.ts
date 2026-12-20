@@ -415,6 +415,8 @@ describe('frame pulls with a declared panel (#288)', () => {
     if (r.status !== 200) throw new Error('unreachable');
     expect(r.landscape).toMatchObject({ width: 1872, height: 1404, bitsPerPixel: 4 });
     expect(r.portrait).toMatchObject({ width: 1872, height: 1404, bitsPerPixel: 4 });
+    // Portrait is delivered rotated into the panel's landscape raster, so both
+    // halves have the same size.
     expect(r.landscape.data.byteLength).toBe((1872 / 2) * 1404);
     expect(r.portrait.data.byteLength).toBe((1872 / 2) * 1404);
   });
