@@ -519,19 +519,19 @@ describe('hydrateConfig passes refresh-scaled TTLs to the cache (#193)', () => {
 
   it('at 96/day (15 min) every provider TTL is the pull interval', async () => {
     const ttls = await ttlsFor(96);
-    expect(ttls.get('quote:')).toBe(15 * MIN); // base 6 h, scaled down
+    expect(ttls.get('picks:quote:')).toBe(15 * MIN); // base 6 h, scaled down
     expect(ttls.get('weather:portland:F')).toBe(15 * MIN); // base 30 min, scaled down
   });
 
   it('at 2/day the base TTLs are unchanged', async () => {
     const ttls = await ttlsFor(2);
-    expect(ttls.get('quote:')).toBe(6 * HOUR);
+    expect(ttls.get('picks:quote:')).toBe(6 * HOUR);
     expect(ttls.get('weather:portland:F')).toBe(30 * MIN);
   });
 
   it('the UTC-offset lookup keeps its base TTL even at bench cadence', async () => {
     const ttls = await ttlsFor(5760);
-    expect(ttls.get('quote:')).toBe(5 * MIN); // floor
+    expect(ttls.get('picks:quote:')).toBe(5 * MIN); // floor
     expect(ttls.get('utcoffset:portland')).toBe(6 * HOUR); // not scaled
   });
 });
@@ -602,5 +602,99 @@ describe('hydrateConfig — holidays', () => {
     if (box?.type !== 'holidays') throw new Error('unreachable');
     // Never keep a stale baked payload — the countdown would drift.
     expect(box.config?.data).toBeUndefined();
+  });
+});
+
+describe('hydrateConfig — a different pick for each box of a type (#333)', () => {
+  /** A provider that hands out `texts` in order, repeating from the start. */
+  function cycling(texts: readonly string[]) {
+    let calls = 0;
+    return vi.fn(async () => texts[calls++ % texts.length] ?? '');
+  }
+
+  function quoteBox(id: string, tags?: string) {
+    return { id, type: 'quote', config: { type: 'quote', text: `seed-${id}`, author: '', tags } };
+  }
+
+  function frame(...boxes: unknown[]): BentoConfig {
+    return { boxes, refreshesPerDay: 1 } as BentoConfig;
+  }
+
+  function texts(config: BentoConfig): unknown[] {
+    return config.boxes.map((b) => (b.config as { text?: string } | undefined)?.text);
+  }
+
+  it('redraws until same-filter quote boxes differ', async () => {
+    const next = cycling(['A', 'A', 'B']);
+    const out = await hydrateConfig(
+      frame(quoteBox('1'), quoteBox('2')),
+      deps({ fetchQuote: async () => ({ text: await next(), author: 'x' }) }),
+    );
+    expect(texts(out)).toEqual(['A', 'B']);
+  });
+
+  it('keeps boxes with different filters apart when both draw the same quote', async () => {
+    const byTag: Record<string, () => Promise<string>> = {
+      wisdom: cycling(['A', 'B']),
+      love: cycling(['A', 'C']),
+    };
+    const out = await hydrateConfig(
+      frame(quoteBox('1', 'wisdom'), quoteBox('2', 'love')),
+      deps({ fetchQuote: async (tags) => ({ text: await byTag[tags]!(), author: 'x' }) }),
+    );
+    expect(texts(out)).toEqual(['A', 'C']);
+  });
+
+  it('gives each onthisday box its own entry', async () => {
+    const next = cycling(['A', 'B', 'C']);
+    const box = (id: string) => ({
+      id,
+      type: 'onthisday',
+      config: { type: 'onthisday', text: 'seed', year: '1', category: 'events' },
+    });
+    const out = await hydrateConfig(
+      frame(box('1'), box('2'), box('3')),
+      deps({
+        fetchOnThisDay: async (category) => ({ text: await next(), year: '2000', category }),
+      }),
+    );
+    expect(texts(out)).toEqual(['A', 'B', 'C']);
+  });
+
+  it('keeps the picks already drawn when a later round runs out of time', async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      const fetchQuote = vi.fn((): Promise<{ text: string; author: string } | null> =>
+        ++calls <= 2 ? Promise.resolve({ text: 'A', author: 'x' }) : new Promise(() => undefined),
+      );
+      const pending = hydrateConfig(frame(quoteBox('1'), quoteBox('2')), deps({ fetchQuote }));
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(texts(await pending)).toEqual(['A', 'seed-2']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets a quote and an on-this-day entry share the same text', async () => {
+    const out = await hydrateConfig(
+      frame(quoteBox('1'), {
+        id: '2',
+        type: 'onthisday',
+        config: { type: 'onthisday', text: 'seed-2', year: '1', category: 'events' },
+      }),
+      deps({
+        fetchQuote: async () => ({ text: 'same', author: 'x' }),
+        fetchOnThisDay: async (category) => ({ text: 'same', year: '2000', category }),
+      }),
+    );
+    expect(texts(out)).toEqual(['same', 'same']);
+  });
+
+  it('keeps the baked text, after bounded draws, when the pool is too small', async () => {
+    const fetchQuote = vi.fn(async () => ({ text: 'only', author: 'x' }));
+    const out = await hydrateConfig(frame(quoteBox('1'), quoteBox('2')), deps({ fetchQuote }));
+    expect(texts(out)).toEqual(['only', 'seed-2']);
+    expect(fetchQuote.mock.calls.length).toBeLessThanOrEqual(4);
   });
 });
