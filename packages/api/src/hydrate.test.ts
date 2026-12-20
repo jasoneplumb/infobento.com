@@ -519,19 +519,19 @@ describe('hydrateConfig passes refresh-scaled TTLs to the cache (#193)', () => {
 
   it('at 96/day (15 min) every provider TTL is the pull interval', async () => {
     const ttls = await ttlsFor(96);
-    expect(ttls.get('quote:')).toBe(15 * MIN); // base 6 h, scaled down
+    expect(ttls.get('picks:quote:')).toBe(15 * MIN); // base 6 h, scaled down
     expect(ttls.get('weather:portland:F')).toBe(15 * MIN); // base 30 min, scaled down
   });
 
   it('at 2/day the base TTLs are unchanged', async () => {
     const ttls = await ttlsFor(2);
-    expect(ttls.get('quote:')).toBe(6 * HOUR);
+    expect(ttls.get('picks:quote:')).toBe(6 * HOUR);
     expect(ttls.get('weather:portland:F')).toBe(30 * MIN);
   });
 
   it('the UTC-offset lookup keeps its base TTL even at bench cadence', async () => {
     const ttls = await ttlsFor(5760);
-    expect(ttls.get('quote:')).toBe(5 * MIN); // floor
+    expect(ttls.get('picks:quote:')).toBe(5 * MIN); // floor
     expect(ttls.get('utcoffset:portland')).toBe(6 * HOUR); // not scaled
   });
 });
@@ -659,6 +659,36 @@ describe('hydrateConfig — a different pick for each box of a type (#333)', () 
       }),
     );
     expect(texts(out)).toEqual(['A', 'B', 'C']);
+  });
+
+  it('keeps the picks already drawn when a later round runs out of time', async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      const fetchQuote = vi.fn((): Promise<{ text: string; author: string } | null> =>
+        ++calls <= 2 ? Promise.resolve({ text: 'A', author: 'x' }) : new Promise(() => undefined),
+      );
+      const pending = hydrateConfig(frame(quoteBox('1'), quoteBox('2')), deps({ fetchQuote }));
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(texts(await pending)).toEqual(['A', 'seed-2']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets a quote and an on-this-day entry share the same text', async () => {
+    const out = await hydrateConfig(
+      frame(quoteBox('1'), {
+        id: '2',
+        type: 'onthisday',
+        config: { type: 'onthisday', text: 'seed-2', year: '1', category: 'events' },
+      }),
+      deps({
+        fetchQuote: async () => ({ text: 'same', author: 'x' }),
+        fetchOnThisDay: async (category) => ({ text: 'same', year: '2000', category }),
+      }),
+    );
+    expect(texts(out)).toEqual(['same', 'same']);
   });
 
   it('keeps the baked text, after bounded draws, when the pool is too small', async () => {

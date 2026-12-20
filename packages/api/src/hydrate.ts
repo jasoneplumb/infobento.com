@@ -365,6 +365,10 @@ async function hydrateBox(
 /** Rounds of drawing before settling for fewer distinct picks than asked for. */
 const MAX_DRAW_ROUNDS = 3;
 
+/** Time for all rounds, inside the provider timeout: a slow round then costs
+ *  picks, not the whole set the earlier rounds drew. */
+const DRAW_BUDGET_MS = PROVIDER_TIMEOUT_MS - 1000;
+
 /**
  * Draw up to `count` picks with different texts from a random provider. A small
  * pool (a rare tag) can yield fewer; `null` when nothing could be drawn.
@@ -373,10 +377,19 @@ async function drawDistinct<T extends { readonly text: string }>(
   count: number,
   draw: () => Promise<T | null>,
 ): Promise<readonly T[] | null> {
+  const deadline = Date.now() + DRAW_BUDGET_MS;
+  // A draw that fails or runs out of time is a miss, like a null result.
+  const drawInTime = (): Promise<T | null> =>
+    withTimeout(draw(), Math.max(0, deadline - Date.now()), 'draw').catch(() => null);
   const picks = new Map<string, T>();
-  for (let round = 0; round < MAX_DRAW_ROUNDS && picks.size < count; round++) {
-    const drawn = await Promise.all(Array.from({ length: count - picks.size }, draw));
+  for (
+    let round = 0;
+    round < MAX_DRAW_ROUNDS && picks.size < count && Date.now() < deadline;
+    round++
+  ) {
+    const drawn = await Promise.all(Array.from({ length: count - picks.size }, drawInTime));
     for (const pick of drawn) if (pick) picks.set(pick.text, pick);
+    // Providers return null on failure, so a round of misses means stop asking.
     if (drawn.every((pick) => pick === null)) break;
   }
   return picks.size > 0 ? [...picks.values()] : null;
@@ -391,6 +404,7 @@ interface Candidate {
 /**
  * Draw `count` distinct picks through the shared cache (one entry per filter and
  * count, so the wake-herd still collapses) and show each in a copy of the box.
+ * Keys are namespaced `picks:` because they hold a list, not one provider result.
  */
 async function drawCandidates<T extends { readonly text: string }>(
   deps: HydrateDeps,
@@ -403,7 +417,7 @@ async function drawCandidates<T extends { readonly text: string }>(
 ): Promise<readonly Candidate[]> {
   const picks = await resolveCached<readonly T[]>(
     deps,
-    count > 1 ? `${filterKey}#${String(count)}` : filterKey,
+    `picks:${filterKey}${count > 1 ? `#${String(count)}` : ''}`,
     ttlMs,
     label,
     () => drawDistinct(count, draw),
@@ -414,7 +428,8 @@ async function drawCandidates<T extends { readonly text: string }>(
 /**
  * The picks a quote or onthisday box can choose from; empty for other types and
  * on fetch failure. `count` is how many boxes of this type share the frame, so a
- * box always has an unused pick however many of the others share its filter.
+ * filter draws enough picks for every one of them: boxes on different filters
+ * stay apart too, at the cost of up to `count` draws per filter.
  */
 function candidatesFor(
   box: BentoBox,
@@ -471,11 +486,12 @@ async function hydratePicks(
   const candidates = await Promise.all(
     boxes.map((box) => candidatesFor(box, countOf(box.type), deps, ttlOf)),
   );
+  // Used texts are tracked per box type: a quote and an event can't clash.
   const used = new Set<string>();
-  return boxes.map((_, i) => {
-    const pick = candidates[i]?.find((c) => !used.has(c.text));
+  return boxes.map((box, i) => {
+    const pick = candidates[i]?.find((c) => !used.has(`${box.type}:${c.text}`));
     if (!pick) return undefined;
-    used.add(pick.text);
+    used.add(`${box.type}:${pick.text}`);
     return pick.box;
   });
 }
