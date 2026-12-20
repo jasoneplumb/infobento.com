@@ -377,8 +377,9 @@ export function render(config: BentoConfig, device?: DeviceProfile): FrameBuffer
         } else if (fb.bitsPerPixel === 2) {
           setPixel(fb, x + px, y + py, GRAY_LIGHT);
         } else {
-          // Enough depth to blend the field into white by coverage.
-          setNativePixel(fb, x + px, y + py, Math.round(fieldLevel * (1 - inside / (SS * SS))));
+          // Enough depth to blend the field into white by coverage. Floor, not
+          // round: the 8 partial-coverage steps then map to 8..1, one level apart.
+          setNativePixel(fb, x + px, y + py, Math.floor(fieldLevel * (1 - inside / (SS * SS))));
         }
       }
     }
