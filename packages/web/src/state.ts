@@ -566,7 +566,8 @@ export function exitToLocalMode({ forgetDevice = true }: { forgetDevice?: boolea
   _persistenceChangeFn?.();
 }
 
-/** Test-only: reset persistence mode/hooks between cases. */
+/** Test-only: reset persistence mode/hooks between cases. Also clear localStorage:
+ *  `views` is emptied in memory only, not reloaded from what was saved. */
 export function _resetPersistenceForTesting(): void {
   state.profileId = DEFAULT_PROFILE_ID;
   views = {};
@@ -1000,23 +1001,26 @@ export function setPadding(value: number): void {
 
 /** Whether the selected Display previews in landscape (defaults to landscape). */
 export function getLandscape(): boolean {
-  return views[getDeviceProfile().id]?.landscape ?? legacyLandscape();
+  return views[getDeviceProfile().id]?.landscape ?? LEGACY_LANDSCAPE;
 }
 
+/** Stores the choice only. The preview swaps the image it already has
+ *  (setPreviewOrientation), so no re-render or refetch is needed here. */
 export function setLandscape(value: boolean): void {
   const id = getDeviceProfile().id;
   views[id] = { ...views[id], landscape: value };
   saveViews();
 }
 
-function legacyLandscape(): boolean {
+/** The earlier global preference, read once at load: only a Display with no choice of its own uses it. */
+const LEGACY_LANDSCAPE = ((): boolean => {
   try {
     const saved = localStorage.getItem(LEGACY_LANDSCAPE_KEY);
     return saved === null ? true : saved === 'true';
   } catch {
     return true; // storage unavailable — fall back to the landscape default
   }
-}
+})();
 
 /** Scheduled data refreshes per day (0 = off). Interval = 86400 / value. */
 export function getRefreshesPerDay(): number {
