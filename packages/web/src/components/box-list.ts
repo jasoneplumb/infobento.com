@@ -228,13 +228,14 @@ export function renderBoxList(containerId: string): void {
       ratioLabel.className = 'box-ratio-label';
       ratioDiv.appendChild(ratioLabel);
       const leftId = box.id;
-      // Slider sets the divider position (left-box width %, 20\u201380).
+      // Slider sets the divider position (left-box width %, 20\u201380) in 1% steps,
+      // the granularity setSplitRatio and the layout engine already work in.
       const slider = document.createElement('input');
       slider.type = 'range';
       slider.className = 'box-ratio-slider';
       slider.min = '20';
       slider.max = '80';
-      slider.step = '5';
+      slider.step = '1';
       slider.value = String(box.splitRatio ?? 50);
       slider.title = `Divider at ${slider.value}% from left`;
       // Update the tooltip live while dragging; commit (re-render) on release so

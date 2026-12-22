@@ -332,6 +332,18 @@ const clampCornerRadius = (v: number): number => Math.max(0, Math.min(7, v));
 const clampRefreshesPerDay = (v: number): number =>
   Math.max(0, Math.min(MAX_REFRESHES_PER_DAY, Math.floor(v)));
 
+const clampFontSize = (v: number): number => Math.max(8, Math.min(42, v));
+const clampPadding = (v: number): number => Math.max(0, Math.min(10, v));
+
+/** The eInk settings that shape a frame: the controls under the preview, bar Refresh. */
+export interface DisplaySettings {
+  fontSize: number;
+  fontWeight: number;
+  cornerRadius: number;
+  padding: number;
+  showHeaders: boolean;
+}
+
 const state: EditorState = {
   boxes: defaultBoxes(),
   showHeaders: false,
@@ -554,9 +566,11 @@ export function exitToLocalMode({ forgetDevice = true }: { forgetDevice?: boolea
   _persistenceChangeFn?.();
 }
 
-/** Test-only: reset persistence mode/hooks between cases. */
+/** Test-only: reset persistence mode/hooks between cases. Also clear localStorage:
+ *  `views` is emptied in memory only, not reloaded from what was saved. */
 export function _resetPersistenceForTesting(): void {
   state.profileId = DEFAULT_PROFILE_ID;
+  views = {};
   _activeDevice = null;
   _cloudPersistFn = null;
   _persistenceChangeFn = null;
@@ -572,11 +586,6 @@ function persist(): void {
   } else {
     persistToLocalStorage();
   }
-}
-
-/** Read current state (immutable reference — mutate only via setState) */
-export function getState(): EditorState {
-  return state;
 }
 
 /** Read the current boxes */
@@ -768,25 +777,6 @@ export function updateConfigList<T>(id: number, key: string, items: T[]): void {
   persist(); // same silent-drop bug as updateConfig (#192)
 }
 
-/** Add/remove rows — uses setState so the form rebuilds with the new row count. */
-export function appendToConfigList<T>(id: number, key: string, item: T): void {
-  setState(() => {
-    const box = findBox(id);
-    if (!box) return;
-    const list = (box.config as unknown as Record<string, T[]>)[key];
-    if (Array.isArray(list)) list.push(item);
-  });
-}
-
-export function removeFromConfigList(id: number, key: string, idx: number): void {
-  setState(() => {
-    const box = findBox(id);
-    if (!box) return;
-    const list = (box.config as unknown as Record<string, unknown[]>)[key];
-    if (Array.isArray(list) && idx >= 0 && idx < list.length) list.splice(idx, 1);
-  });
-}
-
 export function updateWeatherData(id: number, data: WeatherData): void {
   const box = findBox(id);
   if (!box || box.type !== 'weather') return;
@@ -870,56 +860,167 @@ export function updateLabel(id: number, value: string): void {
   persist();
 }
 
+// -- Per-Display settings -----------------------------------------------------
+//
+// Each Display remembers its eInk settings (font size and weight, corners, padding,
+// box headers) and whether it previews in landscape; the Refresh interval is global.
+//
+// The device target (DEFAULT_PROFILE_ID) keeps its eInk settings in `state`: they are
+// part of the saved config, so they persist and sync like every other edit. Each
+// other Display keeps its own as a view preference, persisted under its own
+// localStorage key in both local and cloud mode, and never part of a save or export,
+// so previewing another panel can't reach a device (#283). A Display with no
+// settings of its own follows the target's until one is edited. Landscape is a view
+// preference for every Display, the target included, and never part of a config.
+
+const DISPLAY_SETTINGS_KEY = 'infobento-display-settings';
+/** The one global landscape preference of earlier versions: seeds a Display with none. */
+const LEGACY_LANDSCAPE_KEY = 'infobento-landscape';
+
+interface DisplayView {
+  /** The Display's own eInk settings; absent = follow the target's. Never set for the target. */
+  settings?: DisplaySettings;
+  landscape?: boolean;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+
+/** What has been edited so far, by profile id. */
+let views: Record<string, DisplayView> = loadViews();
+
+function normalizeSettings(raw: Record<string, unknown>): DisplaySettings {
+  const num = (v: unknown, fallback: number): number =>
+    typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+  return {
+    fontSize: clampFontSize(num(raw['fontSize'], DEFAULT_FONT_SIZE)),
+    fontWeight: clampFontWeight(num(raw['fontWeight'], DEFAULT_FONT_WEIGHT)),
+    cornerRadius: clampCornerRadius(num(raw['cornerRadius'], DEFAULT_CORNER_RADIUS)),
+    padding: clampPadding(num(raw['padding'], DEFAULT_PADDING)),
+    showHeaders: typeof raw['showHeaders'] === 'boolean' ? raw['showHeaders'] : false,
+  };
+}
+
+function loadViews(): Record<string, DisplayView> {
+  const loaded: Record<string, DisplayView> = {};
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(DISPLAY_SETTINGS_KEY) ?? 'null');
+    if (!isRecord(raw)) return loaded;
+    for (const profile of DEVICE_PROFILES) {
+      const entry = raw[profile.id];
+      if (!isRecord(entry)) continue;
+      const view: DisplayView = {};
+      if (typeof entry['landscape'] === 'boolean') view.landscape = entry['landscape'];
+      if (profile.id !== DEFAULT_PROFILE_ID && isRecord(entry['settings'])) {
+        view.settings = normalizeSettings(entry['settings']);
+      }
+      loaded[profile.id] = view;
+    }
+  } catch {
+    // Unreadable or unavailable storage: every Display starts from the defaults.
+  }
+  return loaded;
+}
+
+function saveViews(): void {
+  try {
+    localStorage.setItem(DISPLAY_SETTINGS_KEY, JSON.stringify(views));
+  } catch {
+    // Storage full or unavailable — the settings just won't survive a reload.
+  }
+}
+
+/** The eInk settings used to render the given Display. */
+export function getDisplaySettings(profileId: string): DisplaySettings {
+  if (profileId === DEFAULT_PROFILE_ID) {
+    return {
+      fontSize: state.fontSize,
+      fontWeight: state.fontWeight,
+      cornerRadius: state.cornerRadius,
+      padding: state.padding,
+      showHeaders: state.showHeaders,
+    };
+  }
+  return { ...(views[profileId]?.settings ?? getDisplaySettings(DEFAULT_PROFILE_ID)) };
+}
+
+/** Apply an edit to the selected Display's settings. */
+function updateActiveSettings(patch: Partial<DisplaySettings>): void {
+  const id = getDeviceProfile().id;
+  if (id === DEFAULT_PROFILE_ID) {
+    Object.assign(state, patch);
+    persist();
+  } else {
+    views[id] = { ...views[id], settings: { ...getDisplaySettings(id), ...patch } };
+    saveViews();
+  }
+  renderPreview();
+}
+
+// The getters and setters below act on the selected Display.
+
 export function getShowHeaders(): boolean {
-  return state.showHeaders;
+  return getDisplaySettings(getDeviceProfile().id).showHeaders;
 }
 
 export function setShowHeaders(value: boolean): void {
-  state.showHeaders = value;
-  persist();
-  renderPreview();
+  updateActiveSettings({ showHeaders: value });
 }
 
 export function getFontSize(): number {
-  return state.fontSize;
+  return getDisplaySettings(getDeviceProfile().id).fontSize;
 }
 
 export function setFontSize(value: number): void {
-  state.fontSize = Math.max(8, Math.min(42, value));
-  persist();
-  renderPreview();
+  updateActiveSettings({ fontSize: clampFontSize(value) });
 }
 
 /** Body font weight (0.1–0.9 → Inter static weight 100–900). */
 export function getFontWeight(): number {
-  return state.fontWeight;
+  return getDisplaySettings(getDeviceProfile().id).fontWeight;
 }
 
 export function setFontWeight(value: number): void {
-  state.fontWeight = clampFontWeight(value);
-  persist();
-  renderPreview();
+  updateActiveSettings({ fontWeight: clampFontWeight(value) });
 }
 
 export function getCornerRadius(): number {
-  return state.cornerRadius;
+  return getDisplaySettings(getDeviceProfile().id).cornerRadius;
 }
 
 export function setCornerRadius(value: number): void {
-  state.cornerRadius = clampCornerRadius(value);
-  persist();
-  renderPreview();
+  updateActiveSettings({ cornerRadius: clampCornerRadius(value) });
 }
 
 export function getPadding(): number {
-  return state.padding;
+  return getDisplaySettings(getDeviceProfile().id).padding;
 }
 
 export function setPadding(value: number): void {
-  state.padding = Math.max(0, Math.min(10, value));
-  persist();
-  renderPreview();
+  updateActiveSettings({ padding: clampPadding(value) });
 }
+
+/** Whether the selected Display previews in landscape (defaults to landscape). */
+export function getLandscape(): boolean {
+  return views[getDeviceProfile().id]?.landscape ?? LEGACY_LANDSCAPE;
+}
+
+/** Stores the choice only. The preview swaps the image it already has
+ *  (setPreviewOrientation), so no re-render or refetch is needed here. */
+export function setLandscape(value: boolean): void {
+  const id = getDeviceProfile().id;
+  views[id] = { ...views[id], landscape: value };
+  saveViews();
+}
+
+/** The earlier global preference, read once at load: only a Display with no choice of its own uses it. */
+const LEGACY_LANDSCAPE = ((): boolean => {
+  try {
+    const saved = localStorage.getItem(LEGACY_LANDSCAPE_KEY);
+    return saved === null ? true : saved === 'true';
+  } catch {
+    return true; // storage unavailable — fall back to the landscape default
+  }
+})();
 
 /** Scheduled data refreshes per day (0 = off). Interval = 86400 / value. */
 export function getRefreshesPerDay(): number {

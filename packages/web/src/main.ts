@@ -205,11 +205,19 @@ function initEditor(): void {
 
   refreshAccountMenu({ restoreDevice: true });
 
+  // Each Display keeps its own eInk settings and orientation, so a change of
+  // Display re-reads every control that shows one (each control adds its own).
+  const settingsRefreshers: Array<() => void> = [];
+
   // -- Wire up Show Box Headers toggle --------------------------------------
 
   const headersToggle = document.querySelector<HTMLInputElement>('#toggle-headers input');
   if (headersToggle) {
-    headersToggle.checked = getShowHeaders();
+    const showHeaders = (): void => {
+      headersToggle.checked = getShowHeaders();
+    };
+    showHeaders();
+    settingsRefreshers.push(showHeaders);
     headersToggle.addEventListener('change', () => setShowHeaders(headersToggle.checked));
   }
 
@@ -217,9 +225,13 @@ function initEditor(): void {
 
   const landscapeToggle = document.querySelector<HTMLInputElement>('#toggle-landscape input');
   if (landscapeToggle) {
-    // Restore the persisted per-browser preference (defaults to landscape) so
+    // Restore the persisted per-Display preference (defaults to landscape) so
     // the toggle survives reloads and matches the device's landscape output.
-    landscapeToggle.checked = getPreviewOrientation();
+    const showOrientation = (): void => {
+      landscapeToggle.checked = getPreviewOrientation();
+    };
+    showOrientation();
+    settingsRefreshers.push(showOrientation);
     landscapeToggle.addEventListener('change', () =>
       setPreviewOrientation(landscapeToggle.checked),
     );
@@ -236,7 +248,10 @@ function initEditor(): void {
       profileSelect.appendChild(opt);
     }
     profileSelect.value = getDeviceProfile().id;
-    profileSelect.addEventListener('change', () => setDeviceProfile(profileSelect.value));
+    profileSelect.addEventListener('change', () => {
+      setDeviceProfile(profileSelect.value);
+      for (const refresh of settingsRefreshers) refresh();
+    });
   }
 
   // -- Wire up Refresh interval selector (#152) -----------------------------
@@ -281,9 +296,13 @@ function initEditor(): void {
   const weightSlider = document.querySelector<HTMLInputElement>('#font-weight-slider');
   const weightDisplay = document.getElementById('font-weight-display');
   if (weightSlider) {
-    const v = Math.round(getFontWeight() * 10);
-    weightSlider.value = String(v);
-    if (weightDisplay) weightDisplay.textContent = String(v * 100); // show weight (100–900)
+    const showWeight = (): void => {
+      const v = Math.round(getFontWeight() * 10);
+      weightSlider.value = String(v);
+      if (weightDisplay) weightDisplay.textContent = String(v * 100); // show weight (100–900)
+    };
+    showWeight();
+    settingsRefreshers.push(showWeight);
     weightSlider.addEventListener('input', () => {
       const n = Number(weightSlider.value);
       if (weightDisplay) weightDisplay.textContent = String(n * 100);
@@ -309,17 +328,19 @@ function initEditor(): void {
     const display = document.getElementById(displayId);
     if (!decBtn || !incBtn || !display) return;
 
-    display.textContent = format(getter());
+    const refresh = (): void => {
+      display.textContent = format(getter());
+    };
+    refresh();
+    settingsRefreshers.push(refresh);
 
     decBtn.addEventListener('click', () => {
-      const val = Math.max(min, getter() - step);
-      setter(val);
-      display.textContent = format(val);
+      setter(Math.max(min, getter() - step));
+      refresh();
     });
     incBtn.addEventListener('click', () => {
-      const val = Math.min(max, getter() + step);
-      setter(val);
-      display.textContent = format(val);
+      setter(Math.min(max, getter() + step));
+      refresh();
     });
   }
 
