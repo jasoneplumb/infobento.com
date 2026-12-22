@@ -66,8 +66,8 @@
 // remove accumulated ghosting.
 #define IB_SHADE_REFRESH 1
 // Bench calibration (#324): draw vertical bars, then sleep. 1 = four bars, white |
-// light gray | dark gray | black, through the normal drawFrame path. 2 = eight bars,
-// one per level of the 3-bit table GRAY8_FRAMES (#341). Enable it without editing
+// light gray | dark gray | black, through the normal drawFrame path. 2 = sixteen bars,
+// one per level of the 4-bit table GRAY16_FRAMES (#341). Enable it without editing
 // the source:
 //   arduino-cli compile ... --build-property "compiler.cpp.extra_flags=-DIB_TEST_BARS=2"
 #ifndef IB_TEST_BARS
@@ -184,19 +184,22 @@ static constexpr uint8_t UNSHADE_STEP_FRAMES[] = { 6, 8, 17 };
 static_assert(sizeof(UNSHADE_STEP_FRAMES) == 3, "one reverse step per shade above white");
 static_assert(UNSHADE_STEP_FRAMES[0] > 0 && UNSHADE_STEP_FRAMES[1] > 0 && UNSHADE_STEP_FRAMES[2] > 0,
               "every reverse step needs at least one frame");
-// Eight gray levels (3 bits), 0 = white ... 7 = black: the total frames of black
+// Sixteen gray levels (4 bits), 0 = white ... 15 = darkest: the total frames of black
 // drive a pixel gets after a white clear. Mapped from the E1001's measured response,
 // a photo of 0..15 frame bars: brightness falls slowly over the first frame, steeply
-// over frames 2-4, and is flat by about 13. Whole frames cannot space the levels
-// evenly: single frames cover the steep start (frame 1 is a faint step, about 10 units
-// from white), and the flat tail takes one long step, 7 to 13.
-// Predicted photo brightness (0-255): 200 190 166 138 117 102 84 58. Used only by
-// IB_TEST_BARS=2 so far: the renderer is 2-bit.
-static constexpr uint8_t GRAY8_FRAMES[8] = { 0, 1, 2, 3, 4, 5, 7, 13 };
-static_assert(GRAY8_FRAMES[0] == 0 && GRAY8_FRAMES[1] > GRAY8_FRAMES[0] &&
-              GRAY8_FRAMES[2] > GRAY8_FRAMES[1] && GRAY8_FRAMES[3] > GRAY8_FRAMES[2] &&
-              GRAY8_FRAMES[4] > GRAY8_FRAMES[3] && GRAY8_FRAMES[5] > GRAY8_FRAMES[4] &&
-              GRAY8_FRAMES[6] > GRAY8_FRAMES[5] && GRAY8_FRAMES[7] > GRAY8_FRAMES[6],
+// over frames 2-4, then flattens, with no visible change from 13 to 15. Whole frames
+// are the finest step the waveform has, so the steep start cannot be subdivided (frames
+// 1-4 step 10-27 photo units) and the tail steps by only 3-5 units. Levels 0-12 take
+// every whole frame; 14, 17 and 20 probe whether more drive still darkens past the
+// measured range (20 is today's black).
+// Predicted photo brightness (0-255) for levels 0-13: 200 190 166 138 117 102 92 84 78
+// 73 70 66 62 57; levels 14 and 15 are unmeasured. Used only by IB_TEST_BARS=2 so far:
+// the renderer is 2-bit.
+static constexpr uint8_t GRAY16_FRAMES[16] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 17, 20 };
+constexpr bool grayFramesAscend(const uint8_t* t, int n) {
+  return n < 2 || (t[0] < t[1] && grayFramesAscend(t + 1, n - 1));
+}
+static_assert(GRAY16_FRAMES[0] == 0 && grayFramesAscend(GRAY16_FRAMES, 16),
               "each gray level needs more drive than the one before");
 
 // Returns false if the panel was still BUSY at the timeout.
@@ -455,11 +458,12 @@ bool drawFrame(bool forceFlash = false) {
 }
 
 #if IB_TEST_BARS == 2
-// Eight vertical bars, one per 3-bit level (0 = white ... 7 = black), 100 px each at
-// 800 px. Each pass darkens the bars at or beyond its level for the difference of
-// their GRAY8_FRAMES totals, shade by shade as refreshByShade does, so the bars show
-// what each level looks like. Bypasses drawFrame: the renderer is 2-bit, and no copy
-// of the frame is recorded.
+// Sixteen vertical bars, one per 4-bit level (0 = white), 50 px each at 800 px. Each
+// pass darkens the bars at or beyond its level for the difference of their
+// GRAY16_FRAMES totals, shade by shade as refreshByShade does, so the bars show what
+// each level looks like. Bypasses drawFrame: the renderer is 2-bit, and no copy of the
+// frame is recorded.
+#define IB_BAR_LEVELS 16
 static void uploadBarMask(int fromBar) {
   const uint16_t bytesPerRow = EPD_W / 8;
   for (uint8_t plane = 0; plane < 2; plane++) {
@@ -469,7 +473,7 @@ static void uploadBarMask(int fromBar) {
       for (uint16_t c8 = 0; c8 < bytesPerRow; c8++) {
         uint8_t out = 0;
         for (uint8_t b = 0; b < 8; b++)
-          if ((c8 * 8 + b) * 8 / EPD_W >= fromBar) out |= (0x80 >> b);
+          if ((c8 * 8 + b) * IB_BAR_LEVELS / EPD_W >= fromBar) out |= (0x80 >> b);
         hspi.transfer(out);
       }
     digitalWrite(EPD_CS_PIN, HIGH); hspi.endTransaction();
@@ -478,14 +482,14 @@ static void uploadBarMask(int fromBar) {
 void drawTestBars() {
   initGrayMode();
   bool ok = flashClear();
-  for (int level = 1; ok && level < 8; level++) {
-    ok = loadStepLUTs(LUT_DRIVE_BLACK, GRAY8_FRAMES[level] - GRAY8_FRAMES[level - 1]);
+  for (int level = 1; ok && level < IB_BAR_LEVELS; level++) {
+    ok = loadStepLUTs(LUT_DRIVE_BLACK, GRAY16_FRAMES[level] - GRAY16_FRAMES[level - 1]);
     if (ok) { uploadBarMask(level); ok = refreshDisplay(); }
-    Serial.printf("[IB] level %d (%u frames total) %s\n", level, (unsigned)GRAY8_FRAMES[level], ok ? "ok" : "BUSY timeout");
+    Serial.printf("[IB] level %d (%u frames total) %s\n", level, (unsigned)GRAY16_FRAMES[level], ok ? "ok" : "BUSY timeout");
   }
   sleepDisplay();
   g_shownKnown = false;  // the panel no longer shows the saved frame
-  Serial.println(ok ? "[IB] test bars: 8 levels" : "[IB] WARN: test bars draw incomplete");
+  Serial.println(ok ? "[IB] test bars: 16 levels" : "[IB] WARN: test bars draw incomplete");
 }
 #elif IB_TEST_BARS
 // Four vertical bars in native levels (0 = white ... 3 = black): equal at 800 px;
