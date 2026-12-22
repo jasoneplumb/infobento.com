@@ -188,10 +188,11 @@ static_assert(UNSHADE_STEP_FRAMES[0] > 0 && UNSHADE_STEP_FRAMES[1] > 0 && UNSHAD
 // drive a pixel gets after a white clear. Mapped from the E1001's measured response,
 // a photo of 0..15 frame bars: brightness falls slowly over the first frame, steeply
 // over frames 2-4, and is flat by about 13. Whole frames cannot space the levels
-// evenly, so they are spread where the curve is steep and skip the weak first frame.
-// Predicted photo brightness (0-255): 200 166 138 117 102 84 70 58. Used only by
+// evenly: single frames cover the steep start (frame 1 is a faint step, about 10 units
+// from white), and the flat tail takes one long step, 7 to 13.
+// Predicted photo brightness (0-255): 200 190 166 138 117 102 84 58. Used only by
 // IB_TEST_BARS=2 so far: the renderer is 2-bit.
-static constexpr uint8_t GRAY8_FRAMES[8] = { 0, 2, 3, 4, 5, 7, 10, 13 };
+static constexpr uint8_t GRAY8_FRAMES[8] = { 0, 1, 2, 3, 4, 5, 7, 13 };
 static_assert(GRAY8_FRAMES[0] == 0 && GRAY8_FRAMES[1] > GRAY8_FRAMES[0] &&
               GRAY8_FRAMES[2] > GRAY8_FRAMES[1] && GRAY8_FRAMES[3] > GRAY8_FRAMES[2] &&
               GRAY8_FRAMES[4] > GRAY8_FRAMES[3] && GRAY8_FRAMES[5] > GRAY8_FRAMES[4] &&
