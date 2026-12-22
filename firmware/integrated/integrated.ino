@@ -280,13 +280,13 @@ bool loadStepLUTs(uint8_t select, uint8_t frames) {
 #define UPLOAD_BLANK (GRAY_BLACK + 1)
 // fb is the panel canvas, already NOT-ed by drawFrame. With `saved` (a frame file
 // in renderer levels) the rows are streamed from it, NOT-ed here, and fb is unused:
-// the whole frame never has to fit in RAM next to g_fb. Returns false if a row of
-// `saved` cannot be read (the upload is abandoned).
+// the whole frame never has to fit in RAM next to g_fb. Returns false if `saved`
+// cannot be rewound or a row of it cannot be read (the upload is abandoned).
 bool uploadFrame(const uint8_t* fb, uint8_t threshold, File* saved = nullptr) {
   const uint32_t bpr = EPD_W / 4;
   uint8_t rowBuf[EPD_W / 4];
   for (uint8_t plane = 0; plane < 2; plane++) {
-    if (saved) saved->seek(0);
+    if (saved && !saved->seek(0)) return false;
     writeCommand(plane == 0 ? 0x10 : 0x13);
     hspi.beginTransaction(spiSet); digitalWrite(EPD_CS_PIN, LOW);
     for (uint16_t row = 0; row < EPD_H; row++) {
@@ -334,7 +334,7 @@ bool shadeStep(const uint8_t* fb, int shade, uint8_t select, File* saved = nullp
 // The stock waveform on a blank frame: the full clear, with its flash.
 bool flashClear() {
   if (!loadGrayLUTs()) return false;
-  uploadFrame(g_fb, UPLOAD_BLANK);
+  if (!uploadFrame(g_fb, UPLOAD_BLANK)) return false;
   return refreshDisplay();
 }
 // Undo the darken passes on the frame now on the panel (the saved copy, streamed
@@ -369,17 +369,22 @@ bool refreshByShade(File* shown) {
 }
 // The saved copy of the frame on the panel, open for streaming, or an invalid File
 // if a flash is due (forceFlash, or the panel's content is unknown) or it cannot be
-// read. The record is moved aside first, so a reset or a failed draw leaves no copy
-// that no longer matches the panel; the caller closes the File and removes
-// SHOWN_OLD once the draw is over.
+// read. Either way the record leaves SHOWN_FILE first (deleted when it won't be
+// used, else moved aside), so a reset or a failed draw leaves no copy that no longer
+// matches the panel; the caller closes the File and removes SHOWN_OLD once the draw
+// is over.
 File openShown(bool forceFlash) {
+  if (forceFlash || !g_shownKnown) {
+    LittleFS.remove(SHOWN_FILE);
+    return File();
+  }
   LittleFS.remove(SHOWN_OLD);
   if (!LittleFS.rename(SHOWN_FILE, SHOWN_OLD)) return File();
-  if (forceFlash || !g_shownKnown) return File();
   File f = LittleFS.open(SHOWN_OLD, "r");
   if (f && f.size() != (size_t)IB_FRAME_LEN) {
     Serial.println("[IB] WARN: saved frame has the wrong size -> flash clear");
     f.close();
+    return File();
   }
   return f;
 }
