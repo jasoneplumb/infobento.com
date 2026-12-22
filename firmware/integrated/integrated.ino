@@ -59,13 +59,12 @@
 // Each pass starts as soon as the previous one finishes. IB_SHADE_REFRESH 0 =
 // original single pass.
 // Instead of pass 1, the image already on the panel can be taken back to white by
-// running the darken passes in reverse with white drive (no flash). The stock
-// clear still runs when the panel's content is unknown (any reset, a failed draw,
-// no saved copy) and every IB_FULL_CLEAR_EVERY draws, to remove ghosting.
+// running the darken passes in reverse with white drive (no flash). Periodic
+// (timer) refreshes always clear that way. The stock clear, with its flash, runs
+// only when the panel's content is unknown (any reset, a failed draw, no saved
+// copy) and when the user forces a refresh (green held 5 s), which is how to
+// remove accumulated ghosting.
 #define IB_SHADE_REFRESH 1
-#define IB_FULL_CLEAR_EVERY 777
-// At least 2 (1 would never clear without the flash; use IB_SHADE_REFRESH 0).
-static_assert(IB_FULL_CLEAR_EVERY >= 2 && IB_FULL_CLEAR_EVERY <= 65535, "must fit g_flashlessLeft");
 // Bench calibration (#324): draw four vertical bars, white | light gray |
 // dark gray | black, through the normal drawFrame path, then sleep. Enable it
 // without editing the source:
@@ -112,8 +111,9 @@ RTC_DATA_ATTR uint8_t g_orientation = ORIENT_LANDSCAPE;
 // Panel shows the wrong-code screen (#281). RTC memory, so it survives deep sleep;
 // cleared by a cold boot, a factory reset (clearConfig) or a successful 200 pull.
 RTC_DATA_ATTR bool g_wrongCodeShown = false;
-// Draws left that may clear without the flash. 0 (also after any reset) = flash.
-RTC_DATA_ATTR uint16_t g_flashlessLeft = 0;
+// The saved copy (SHOWN_FILE) matches what the panel shows, so a draw may clear
+// without the flash. RTC memory: survives deep sleep, lost on any reset.
+RTC_DATA_ATTR bool g_shownKnown = false;
 
 // ----- runtime config (loaded from NVS in setup) -----
 Preferences g_prefs;
@@ -368,13 +368,14 @@ bool refreshByShade(File* shown) {
   return true;
 }
 // The saved copy of the frame on the panel, open for streaming, or an invalid File
-// if a flash is due or it cannot be read. The record is moved aside first, so a
-// reset or a failed draw leaves no copy that no longer matches the panel; the caller
-// closes the File and removes SHOWN_OLD once the draw is over.
-File openShown() {
+// if a flash is due (forceFlash, or the panel's content is unknown) or it cannot be
+// read. The record is moved aside first, so a reset or a failed draw leaves no copy
+// that no longer matches the panel; the caller closes the File and removes
+// SHOWN_OLD once the draw is over.
+File openShown(bool forceFlash) {
   LittleFS.remove(SHOWN_OLD);
   if (!LittleFS.rename(SHOWN_FILE, SHOWN_OLD)) return File();
-  if (!g_flashlessLeft) return File();
+  if (forceFlash || !g_shownKnown) return File();
   File f = LittleFS.open(SHOWN_OLD, "r");
   if (f && f.size() != (size_t)IB_FRAME_LEN) {
     Serial.println("[IB] WARN: saved frame has the wrong size -> flash clear");
@@ -395,20 +396,24 @@ bool saveShown() {
 #endif
 
 // Draw whatever is in g_fb (native -> panel canvas via per-byte NOT).
-// Mutates g_fb in place: refill it before drawing it again. Returns false if
-// the refresh stopped on a BUSY timeout (the panel may show a partial image).
-bool drawFrame() {
+// Mutates g_fb in place: refill it before drawing it again. forceFlash = clear with
+// the full flash even though the panel's content is known (a manual refresh).
+// Returns false if the refresh stopped on a BUSY timeout (the panel may show a
+// partial image).
+bool drawFrame(bool forceFlash = false) {
   Serial.printf("[IB] heap: %u free, %u largest block\n", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
   for (uint32_t i = 0; i < IB_FRAME_LEN; i++) g_fb[i] = ~g_fb[i];
   unsigned long t0 = millis();
   initGrayMode();
 #if IB_SHADE_REFRESH
-  File shown = openShown();
+  File shown = openShown(forceFlash);
   const bool flashed = !shown;
+  if (flashed) Serial.println(forceFlash ? "[IB] manual refresh -> flash clear" : "[IB] panel content unknown -> flash clear");
   bool ok = refreshByShade(flashed ? nullptr : &shown);
   shown.close();
   LittleFS.remove(SHOWN_OLD);
 #else
+  (void)forceFlash;  // the single pass always flashes
   bool ok = loadGrayLUTs();  // original order: LUTs, then RAM, then refresh
   if (ok) {
     uploadFrame(g_fb, UPLOAD_LEVELS);
@@ -422,8 +427,7 @@ bool drawFrame() {
 #if IB_SHADE_REFRESH
   const bool saved = ok && saveShown();
   if (ok && !saved) Serial.println("[IB] WARN: could not save the frame -> next draw flashes");
-  if (saved) g_flashlessLeft = flashed ? IB_FULL_CLEAR_EVERY - 1 : g_flashlessLeft - 1;
-  else g_flashlessLeft = 0;
+  g_shownKnown = saved;
 #endif
   if (ok) Serial.printf("[IB] drew frame in %lu ms\n", ms);
   else Serial.printf("[IB] WARN: frame draw incomplete after %lu ms\n", ms);
@@ -461,10 +465,10 @@ static_assert(sizeof(WRONG_CODE_SCREEN_LANDSCAPE) == IB_FRAME_LEN && sizeof(WRON
 
 // Draw one baked screen pair from PROGMEM (into g_fb, then drawFrame).
 // Returns false if the refresh stopped on a BUSY timeout.
-bool drawBakedScreen(const uint8_t* landscape, const uint8_t* portrait, const char* name, uint8_t orientation) {
+bool drawBakedScreen(const uint8_t* landscape, const uint8_t* portrait, const char* name, uint8_t orientation, bool forceFlash = false) {
   memcpy_P(g_fb, orientation == ORIENT_PORTRAIT ? portrait : landscape, IB_FRAME_LEN);
   const char* orient = orientation == ORIENT_PORTRAIT ? "portrait" : "landscape";
-  bool ok = drawFrame();
+  bool ok = drawFrame(forceFlash);
   if (ok) Serial.printf("[IB] drew %s screen (%s)\n", name, orient);
   else Serial.printf("[IB] WARN: %s screen (%s) draw incomplete\n", name, orient);
   return ok;
@@ -472,8 +476,8 @@ bool drawBakedScreen(const uint8_t* landscape, const uint8_t* portrait, const ch
 bool drawResetScreen(uint8_t orientation) {
   return drawBakedScreen(RESET_SCREEN_LANDSCAPE, RESET_SCREEN_PORTRAIT, "reset", orientation);
 }
-bool drawWrongCodeScreen(uint8_t orientation) {
-  return drawBakedScreen(WRONG_CODE_SCREEN_LANDSCAPE, WRONG_CODE_SCREEN_PORTRAIT, "wrong-code", orientation);
+bool drawWrongCodeScreen(uint8_t orientation, bool forceFlash = false) {
+  return drawBakedScreen(WRONG_CODE_SCREEN_LANDSCAPE, WRONG_CODE_SCREEN_PORTRAIT, "wrong-code", orientation, forceFlash);
 }
 
 // ----- LittleFS cached frame pair (from firmware/orientation) ---------------
@@ -492,9 +496,9 @@ bool readFrameFromFlash(uint8_t orientation) {
   return got == IB_FRAME_LEN;
 }
 // False if there is no cached frame or the draw stopped on a BUSY timeout.
-bool drawOrientationFromFlash(uint8_t orientation) {
+bool drawOrientationFromFlash(uint8_t orientation, bool forceFlash = false) {
   if (!readFrameFromFlash(orientation)) return false;
-  return drawFrame();
+  return drawFrame(forceFlash);
 }
 
 // ----- NVS config -----------------------------------------------------------
@@ -593,8 +597,9 @@ bool isProductionServer(const String& serverUrl) {
   host.toLowerCase();
   return host == "www.infobento.com" || host == "infobento.com";
 }
-// unconditional: send no If-Modified-Since, so the server cannot answer 304. The
-// stored validator is left alone, and is replaced only by a successful 200.
+// unconditional (a manual refresh): send no If-Modified-Since, so the server cannot
+// answer 304, and clear the panel with the full flash. The stored validator is left
+// alone, and is replaced only by a successful 200.
 void pullFrames(bool unconditional = false) {
   if (!ensureWifi()) return;
   bool tls = g_server.startsWith("https");
@@ -639,7 +644,7 @@ void pullFrames(bool unconditional = false) {
     if (errBody.indexOf("\"pair_code_not_device_id\"") >= 0) {
       Serial.println("[IB] 422 -> Device ID is a pair code -> wrong-code screen");
       // Marked shown only once fully drawn, so a BUSY-aborted draw retries next wake.
-      if (!g_wrongCodeShown || unconditional) g_wrongCodeShown = drawWrongCodeScreen(g_orientation);
+      if (!g_wrongCodeShown || unconditional) g_wrongCodeShown = drawWrongCodeScreen(g_orientation, unconditional);
     } else {
       Serial.printf("[IB] ERROR server does not support panel %s (422) -> keep last frame\n", IB_PANEL);
     }
@@ -675,7 +680,7 @@ void pullFrames(bool unconditional = false) {
   strncpy(g_etag, et.c_str(), sizeof(g_etag) - 1); g_etag[sizeof(g_etag) - 1] = '\0';
   Serial.printf("[IB] stored both frames, Last-Modified: %s, ETag: %s\n", g_lastModified, g_etag[0] ? g_etag : "(none)");
   g_wrongCodeShown = false;
-  if (!drawOrientationFromFlash(g_orientation)) Serial.println("[IB] WARN: draw-after-store failed");
+  if (!drawOrientationFromFlash(g_orientation, unconditional)) Serial.println("[IB] WARN: draw-after-store failed");
 }
 
 // ----- Captive portal (streamlined from firmware/provisioning) --------------
@@ -844,7 +849,8 @@ void handleOrientationFlip() {
 // Green held REFRESH_HOLD_MS (deep-sleep green-wake path): pull the latest config
 // now rather than at the next timer wake (#280). The GET is unconditional, so the
 // server cannot answer 304 and the redraw doubles as the confirmation that the
-// hold registered. A failed pull leaves the stored validator intact.
+// hold registered. The redraw clears with the full flash, which also removes
+// ghosting. A failed pull leaves the stored validator intact.
 void handleForcedRefresh() {
   Serial.println("[IB] green held 5s -> pull latest config");
   pullFrames(/*unconditional=*/true);
