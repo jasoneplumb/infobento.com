@@ -574,11 +574,6 @@ function persist(): void {
   }
 }
 
-/** Read current state (immutable reference — mutate only via setState) */
-export function getState(): EditorState {
-  return state;
-}
-
 /** Read the current boxes */
 export function getBoxes(): EditorBox[] {
   return state.boxes;
@@ -766,25 +761,6 @@ export function updateConfigList<T>(id: number, key: string, items: T[]): void {
   (box.config as unknown as Record<string, T[]>)[key] = items;
   renderPreview();
   persist(); // same silent-drop bug as updateConfig (#192)
-}
-
-/** Add/remove rows — uses setState so the form rebuilds with the new row count. */
-export function appendToConfigList<T>(id: number, key: string, item: T): void {
-  setState(() => {
-    const box = findBox(id);
-    if (!box) return;
-    const list = (box.config as unknown as Record<string, T[]>)[key];
-    if (Array.isArray(list)) list.push(item);
-  });
-}
-
-export function removeFromConfigList(id: number, key: string, idx: number): void {
-  setState(() => {
-    const box = findBox(id);
-    if (!box) return;
-    const list = (box.config as unknown as Record<string, unknown[]>)[key];
-    if (Array.isArray(list) && idx >= 0 && idx < list.length) list.splice(idx, 1);
-  });
 }
 
 export function updateWeatherData(id: number, data: WeatherData): void {
