@@ -185,16 +185,16 @@ static_assert(sizeof(UNSHADE_STEP_FRAMES) == 3, "one reverse step per shade abov
 static_assert(UNSHADE_STEP_FRAMES[0] > 0 && UNSHADE_STEP_FRAMES[1] > 0 && UNSHADE_STEP_FRAMES[2] > 0,
               "every reverse step needs at least one frame");
 // Sixteen gray levels (4 bits), 0 = white ... 15 = darkest: the total frames of black
-// drive a pixel gets after a white clear. Mapped from the E1001's measured response,
-// a photo of 0..15 frame bars: brightness falls slowly over the first frame, steeply
-// over frames 2-4, then flattens, with no visible change from 13 to 15. Whole frames
-// are the finest step the waveform has, so the steep start cannot be subdivided (frames
-// 1-4 step 10-27 photo units) and the tail steps by only 3-5 units. Levels 0-12 take
-// every whole frame; 14, 17 and 20 probe whether more drive still darkens past the
-// measured range (20 is today's black).
-// Predicted photo brightness (0-255) for levels 0-13: 200 190 166 138 117 102 92 84 78
-// 73 70 66 62 57; levels 14 and 15 are unmeasured. Used only by IB_TEST_BARS=2 so far:
-// the renderer is 2-bit.
+// drive a pixel gets after a white clear. Measured on the E1001 from a photo of the
+// bars IB_TEST_BARS=2 draws, each bar located by its own edges (the camera angle makes
+// them unequal widths). Photo brightness (0-255), levels 0-15:
+//   194 167 137 117 102 92 87 81 78 74 70 67 64 60 55 52
+// The first frames are the steepest (26 and 30 units for frames 1 and 2, then 20, 14,
+// 10, 6) and the tail keeps darkening slowly, 1-1.5 units a frame out to 20. Whole
+// frames are the finest step the waveform has, so the steep start cannot be subdivided
+// and the tail steps by only 3-5 units. Levels 0-12 take every whole frame; 14, 17 and
+// 20 sample the tail (20 is today's black). Used only by IB_TEST_BARS=2 so far: the
+// renderer is 2-bit.
 static constexpr uint8_t GRAY16_FRAMES[16] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 17, 20 };
 constexpr bool grayFramesAscend(const uint8_t* t, int n) {
   return n < 2 || (t[0] < t[1] && grayFramesAscend(t + 1, n - 1));
