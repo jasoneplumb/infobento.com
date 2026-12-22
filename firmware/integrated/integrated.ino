@@ -65,10 +65,11 @@
 // copy) and when the user forces a refresh (green held 5 s), which is how to
 // remove accumulated ghosting.
 #define IB_SHADE_REFRESH 1
-// Bench calibration (#324): draw four vertical bars, white | light gray |
-// dark gray | black, through the normal drawFrame path, then sleep. Enable it
-// without editing the source:
-//   arduino-cli compile ... --build-property "compiler.cpp.extra_flags=-DIB_TEST_BARS=1"
+// Bench calibration (#324): draw vertical bars, then sleep. 1 = four bars, white |
+// light gray | dark gray | black, through the normal drawFrame path. 2 = eight bars,
+// one per level of the 3-bit table GRAY8_FRAMES (#341). Enable it without editing
+// the source:
+//   arduino-cli compile ... --build-property "compiler.cpp.extra_flags=-DIB_TEST_BARS=2"
 #ifndef IB_TEST_BARS
 #define IB_TEST_BARS 0
 #endif
@@ -183,6 +184,19 @@ static constexpr uint8_t UNSHADE_STEP_FRAMES[] = { 6, 8, 17 };
 static_assert(sizeof(UNSHADE_STEP_FRAMES) == 3, "one reverse step per shade above white");
 static_assert(UNSHADE_STEP_FRAMES[0] > 0 && UNSHADE_STEP_FRAMES[1] > 0 && UNSHADE_STEP_FRAMES[2] > 0,
               "every reverse step needs at least one frame");
+// Eight gray levels (3 bits), 0 = white ... 7 = black: the total frames of black
+// drive a pixel gets after a white clear. Mapped from the E1001's measured response,
+// a photo of 0..15 frame bars: brightness falls slowly over the first frame, steeply
+// over frames 2-4, and is flat by about 13. Whole frames cannot space the levels
+// evenly, so they are spread where the curve is steep and skip the weak first frame.
+// Predicted photo brightness (0-255): 200 166 138 117 102 84 70 58. Used only by
+// IB_TEST_BARS=2 so far: the renderer is 2-bit.
+static constexpr uint8_t GRAY8_FRAMES[8] = { 0, 2, 3, 4, 5, 7, 10, 13 };
+static_assert(GRAY8_FRAMES[0] == 0 && GRAY8_FRAMES[1] > GRAY8_FRAMES[0] &&
+              GRAY8_FRAMES[2] > GRAY8_FRAMES[1] && GRAY8_FRAMES[3] > GRAY8_FRAMES[2] &&
+              GRAY8_FRAMES[4] > GRAY8_FRAMES[3] && GRAY8_FRAMES[5] > GRAY8_FRAMES[4] &&
+              GRAY8_FRAMES[6] > GRAY8_FRAMES[5] && GRAY8_FRAMES[7] > GRAY8_FRAMES[6],
+              "each gray level needs more drive than the one before");
 
 // Returns false if the panel was still BUSY at the timeout.
 bool checkBusy(uint16_t timeoutMs = 10000) {
@@ -439,7 +453,40 @@ bool drawFrame(bool forceFlash = false) {
   return ok;
 }
 
-#if IB_TEST_BARS
+#if IB_TEST_BARS == 2
+// Eight vertical bars, one per 3-bit level (0 = white ... 7 = black), 100 px each at
+// 800 px. Each pass darkens the bars at or beyond its level for the difference of
+// their GRAY8_FRAMES totals, shade by shade as refreshByShade does, so the bars show
+// what each level looks like. Bypasses drawFrame: the renderer is 2-bit, and no copy
+// of the frame is recorded.
+static void uploadBarMask(int fromBar) {
+  const uint16_t bytesPerRow = EPD_W / 8;
+  for (uint8_t plane = 0; plane < 2; plane++) {
+    writeCommand(plane == 0 ? 0x10 : 0x13);
+    hspi.beginTransaction(spiSet); digitalWrite(EPD_CS_PIN, LOW);
+    for (uint16_t row = 0; row < EPD_H; row++)
+      for (uint16_t c8 = 0; c8 < bytesPerRow; c8++) {
+        uint8_t out = 0;
+        for (uint8_t b = 0; b < 8; b++)
+          if ((c8 * 8 + b) * 8 / EPD_W >= fromBar) out |= (0x80 >> b);
+        hspi.transfer(out);
+      }
+    digitalWrite(EPD_CS_PIN, HIGH); hspi.endTransaction();
+  }
+}
+void drawTestBars() {
+  initGrayMode();
+  bool ok = flashClear();
+  for (int level = 1; ok && level < 8; level++) {
+    ok = loadStepLUTs(LUT_DRIVE_BLACK, GRAY8_FRAMES[level] - GRAY8_FRAMES[level - 1]);
+    if (ok) { uploadBarMask(level); ok = refreshDisplay(); }
+    Serial.printf("[IB] level %d (%u frames total) %s\n", level, (unsigned)GRAY8_FRAMES[level], ok ? "ok" : "BUSY timeout");
+  }
+  sleepDisplay();
+  g_shownKnown = false;  // the panel no longer shows the saved frame
+  Serial.println(ok ? "[IB] test bars: 8 levels" : "[IB] WARN: test bars draw incomplete");
+}
+#elif IB_TEST_BARS
 // Four vertical bars in native levels (0 = white ... 3 = black): equal at 800 px;
 // at 920 px (230 bytes/row) they are 58/57/58/57 bytes wide. A native byte packs
 // four 2-bit pixels, so one level fills a byte as level * 0x55.
