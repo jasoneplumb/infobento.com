@@ -1,10 +1,11 @@
 /**
- * Intent: the Landscape toggle is a per-browser *view* preference (issue #159),
- * not part of BentoConfig. Verify it defaults to landscape and round-trips
- * through its own localStorage key across a simulated reload — the persistence
- * contract main.ts relies on to seed the toggle checkbox. The DOM-mounting
- * paths (mountActivePreview etc.) are out of scope here; they're verified by
- * manual UI testing, as noted in state.test.ts.
+ * Intent: the Landscape toggle is a *view* preference (issue #159), not part of
+ * BentoConfig, and each Display remembers its own (#339). Verify it defaults to
+ * landscape, is seeded by the single preference of earlier versions, and
+ * round-trips through its own localStorage key across a simulated reload — the
+ * persistence contract main.ts relies on to seed the toggle checkbox. The
+ * DOM-mounting paths (mountActivePreview etc.) are out of scope here; they're
+ * verified by manual UI testing, as noted in state.test.ts.
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -26,13 +27,18 @@ if (typeof globalThis.localStorage === 'undefined') {
   } as Storage;
 }
 
-const ORIENTATION_KEY = 'infobento-landscape';
+const DISPLAY_KEY = 'infobento-display-settings';
+const LEGACY_KEY = 'infobento-landscape';
+const E1001 = 'seeed-reterminal-e1001';
+const E1003 = 'seeed-reterminal-e1003';
 
-// Re-import preview.ts fresh so its module-load `_showLandscape = loadOrientation()`
-// re-runs against the current localStorage — this simulates a page reload.
+// Re-import fresh so the modules' load-time restore re-runs against the current
+// localStorage — this simulates a page reload.
 async function freshPreview() {
   vi.resetModules();
-  return import('./preview.js');
+  const state = await import('../state.js');
+  const preview = await import('./preview.js');
+  return { ...preview, setDeviceProfile: state.setDeviceProfile };
 }
 
 beforeEach(() => {
@@ -48,7 +54,9 @@ describe('landscape orientation preference (issue #159)', () => {
   it('persists a switch to portrait across a reload', async () => {
     const first = await freshPreview();
     first.setPreviewOrientation(false); // user unchecks Landscape
-    expect(localStorage.getItem(ORIENTATION_KEY)).toBe('false');
+    expect(JSON.parse(localStorage.getItem(DISPLAY_KEY) ?? '{}')).toMatchObject({
+      [E1001]: { landscape: false },
+    });
 
     // Simulate a reload: the restored preference is portrait, not the default.
     const { getPreviewOrientation } = await freshPreview();
@@ -56,11 +64,36 @@ describe('landscape orientation preference (issue #159)', () => {
   });
 
   it('persists an explicit landscape choice across a reload', async () => {
+    localStorage.setItem(LEGACY_KEY, 'false');
     const first = await freshPreview();
     first.setPreviewOrientation(true);
-    expect(localStorage.getItem(ORIENTATION_KEY)).toBe('true');
 
     const { getPreviewOrientation } = await freshPreview();
     expect(getPreviewOrientation()).toBe(true);
+  });
+});
+
+describe('landscape per Display (#339)', () => {
+  it('remembers a separate choice for each Display across a reload', async () => {
+    const first = await freshPreview();
+    first.setPreviewOrientation(false);
+    first.setDeviceProfile(E1003);
+    expect(first.getPreviewOrientation()).toBe(true);
+    first.setPreviewOrientation(false);
+    first.setDeviceProfile(E1001);
+    first.setPreviewOrientation(true);
+
+    const next = await freshPreview();
+    expect(next.getPreviewOrientation()).toBe(true);
+    next.setDeviceProfile(E1003);
+    expect(next.getPreviewOrientation()).toBe(false);
+  });
+
+  it('starts every Display from the single preference of earlier versions', async () => {
+    localStorage.setItem(LEGACY_KEY, 'false');
+    const { getPreviewOrientation, setDeviceProfile } = await freshPreview();
+    expect(getPreviewOrientation()).toBe(false);
+    setDeviceProfile(E1003);
+    expect(getPreviewOrientation()).toBe(false);
   });
 });

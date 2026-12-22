@@ -26,7 +26,22 @@ import {
   getRememberedDevice,
   forgetRememberedDevice,
   _resetPersistenceForTesting,
+  getDeviceProfile,
+  setDeviceProfile,
+  getDisplaySettings,
+  getFontSize,
+  setFontSize,
+  setFontWeight,
+  setCornerRadius,
+  setPadding,
+  getShowHeaders,
+  setShowHeaders,
+  getLandscape,
+  setLandscape,
+  mergeBoxes,
+  setSplitRatio,
 } from './state.js';
+import { DEFAULT_PROFILE_ID, DEVICE_PROFILES } from '@infobento/core';
 
 // The web tests run in a bare Node environment (no DOM). Provide a minimal
 // in-memory localStorage so the local-buffer persistence paths are exercised
@@ -606,5 +621,188 @@ describe('display profile always starts on the default (#283)', () => {
     freshState.addBox('quote');
     expect(cloudSave).toHaveBeenCalled();
     expect(toBentoConfig()).toMatchObject({ width: 800, height: 480 });
+  });
+});
+
+describe('eInk settings per Display (#339)', () => {
+  const E1003 = 'seeed-reterminal-e1003';
+  const DEVICE_DEFAULTS = {
+    fontSize: 38,
+    fontWeight: 0.4,
+    cornerRadius: 3,
+    padding: 4,
+    showHeaders: false,
+  };
+
+  beforeEach(() => {
+    // The device target's settings live in module state; start each case from the defaults.
+    setDeviceProfile(DEFAULT_PROFILE_ID);
+    setFontSize(38);
+    setFontWeight(0.4);
+    setCornerRadius(3);
+    setPadding(4);
+    setShowHeaders(false);
+    setLandscape(true);
+  });
+
+  it('keeps each Display apart: it follows the device until edited, then holds its own', () => {
+    setFontSize(30);
+    setDeviceProfile(E1003);
+    expect(getFontSize()).toBe(30);
+    setFontSize(24);
+    setDeviceProfile(DEFAULT_PROFILE_ID);
+    expect(getFontSize()).toBe(30);
+    setDeviceProfile(E1003);
+    expect(getFontSize()).toBe(24);
+    // Editing one setting snapshots the rest, so a later device edit no longer moves them.
+    setDeviceProfile(DEFAULT_PROFILE_ID);
+    setPadding(8);
+    expect(getDisplaySettings(E1003)).toMatchObject({ fontSize: 24, padding: 4 });
+  });
+
+  it('restores every setting on the next visit, leaving the device unchanged', async () => {
+    setDeviceProfile(E1003);
+    setFontSize(24);
+    setFontWeight(0.7);
+    setCornerRadius(0);
+    setPadding(2);
+    setShowHeaders(true);
+
+    vi.resetModules();
+    const fresh = await import('./state.js');
+    expect(fresh.getDisplaySettings(E1003)).toEqual({
+      fontSize: 24,
+      fontWeight: 0.7,
+      cornerRadius: 0,
+      padding: 2,
+      showHeaders: true,
+    });
+    expect(fresh.getDisplaySettings(DEFAULT_PROFILE_ID)).toEqual(DEVICE_DEFAULTS);
+  });
+
+  it('never reaches the device config or a paired device, in cloud mode too', async () => {
+    vi.resetModules();
+    const fresh = await import('./state.js');
+    const { toBentoConfig } = await import('./config-map.js');
+    const cloudSave = vi.fn();
+    fresh.onCloudPersist(cloudSave);
+    fresh.enterCloudMode('device-1');
+
+    fresh.setDeviceProfile(E1003);
+    fresh.setFontSize(24);
+    expect(cloudSave).not.toHaveBeenCalled();
+    expect(localStorage.getItem('infobento-display-settings')).toContain(E1003);
+    expect(toBentoConfig()).toMatchObject({ fontSize: 38, width: 800 });
+    const e1003 = DEVICE_PROFILES.find((p) => p.id === E1003);
+    if (!e1003) throw new Error('E1003 profile missing');
+    expect(toBentoConfig(fresh.getBoxes(), e1003)).toMatchObject({ fontSize: 24, width: 1872 });
+
+    // An edit to the device's own display still saves to it.
+    fresh.setDeviceProfile(DEFAULT_PROFILE_ID);
+    fresh.setFontSize(30);
+    expect(cloudSave).toHaveBeenCalled();
+    expect(toBentoConfig()).toMatchObject({ fontSize: 30 });
+  });
+
+  it('clamps stored values and ignores malformed ones', async () => {
+    localStorage.setItem(
+      'infobento-display-settings',
+      JSON.stringify({
+        [E1003]: { settings: { fontSize: 999, fontWeight: 'bold', padding: -5 }, landscape: 'no' },
+        // The device target's settings live in its config, never here.
+        [DEFAULT_PROFILE_ID]: { settings: { fontSize: 10 } },
+        bogus: {},
+      }),
+    );
+    vi.resetModules();
+    const fresh = await import('./state.js');
+    expect(fresh.getDisplaySettings(E1003)).toEqual({
+      fontSize: 42,
+      fontWeight: 0.4,
+      cornerRadius: 3,
+      padding: 0,
+      showHeaders: false,
+    });
+    expect(fresh.getDisplaySettings(DEFAULT_PROFILE_ID).fontSize).toBe(38);
+    expect(fresh.getLandscape()).toBe(true);
+
+    localStorage.setItem('infobento-display-settings', '{not json');
+    vi.resetModules();
+    const broken = await import('./state.js');
+    expect(broken.getDisplaySettings(E1003)).toEqual(DEVICE_DEFAULTS);
+  });
+
+  it('keeps Show Box Headers per Display; the device target saves it with its config', async () => {
+    setDeviceProfile(E1003);
+    expect(getShowHeaders()).toBe(false);
+    setShowHeaders(true);
+    setDeviceProfile(DEFAULT_PROFILE_ID);
+    expect(getShowHeaders()).toBe(false);
+    setDeviceProfile(E1003);
+    expect(getShowHeaders()).toBe(true);
+
+    // The device's own value is part of its saved config.
+    setDeviceProfile(DEFAULT_PROFILE_ID);
+    setShowHeaders(true);
+    expect(JSON.parse(localStorage.getItem('infobento-config') ?? '{}')).toMatchObject({
+      showHeaders: true,
+    });
+  });
+
+  it('keeps Landscape per Display, for the device target too, and out of every config', () => {
+    expect(getLandscape()).toBe(true);
+    setLandscape(false);
+    setDeviceProfile(E1003);
+    expect(getLandscape()).toBe(true); // its own default, not the device's choice
+    setLandscape(false);
+    setDeviceProfile(DEFAULT_PROFILE_ID);
+    setLandscape(true);
+    setDeviceProfile(E1003);
+    expect(getLandscape()).toBe(false);
+    expect(localStorage.getItem('infobento-config') ?? '').not.toMatch(/landscape/i);
+  });
+
+  it('seeds Landscape from the single preference of earlier versions', async () => {
+    localStorage.removeItem('infobento-display-settings'); // no choice of its own yet
+    localStorage.setItem('infobento-landscape', 'false');
+    vi.resetModules();
+    const fresh = await import('./state.js');
+    expect(fresh.getLandscape()).toBe(false);
+    fresh.setDeviceProfile(E1003);
+    expect(fresh.getLandscape()).toBe(false);
+    fresh.setLandscape(true); // its own choice now wins over the legacy value
+    expect(fresh.getLandscape()).toBe(true);
+    fresh.setDeviceProfile(DEFAULT_PROFILE_ID);
+    expect(fresh.getLandscape()).toBe(false);
+  });
+
+  it('selects the profile it reports', () => {
+    setDeviceProfile(E1003);
+    expect(getDeviceProfile().id).toBe(E1003);
+  });
+});
+
+describe('divider position (#339)', () => {
+  it('moves in 1% steps, clamped to 20–80', () => {
+    const note = (id: number) => ({
+      id,
+      type: 'text' as const,
+      label: 'Note',
+      config: { content: 'x' },
+    });
+    setState((s) => {
+      s.boxes = [note(901), note(902)];
+    });
+    mergeBoxes(901, 902);
+    for (const [ratio, expected] of [
+      [33, 33],
+      [33.4, 33],
+      [67, 67],
+      [19, 20],
+      [95, 80],
+    ] as const) {
+      setSplitRatio(901, ratio);
+      expect(getBoxes()[0]?.splitRatio).toBe(expected);
+    }
   });
 });

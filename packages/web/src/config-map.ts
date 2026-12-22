@@ -36,15 +36,7 @@ import type {
   StocksConfig,
   HolidaysConfig,
 } from './state';
-import {
-  getBoxes,
-  getShowHeaders,
-  getFontSize,
-  getFontWeight,
-  getCornerRadius,
-  getPadding,
-  getRefreshesPerDay,
-} from './state';
+import { getBoxes, getDisplaySettings, getRefreshesPerDay } from './state';
 
 // -- Editor → core ----------------------------------------------------------
 
@@ -234,21 +226,25 @@ const TARGET_PROFILE: DeviceProfilePreset =
 
 /**
  * Build a full core BentoConfig from the current editor boxes + style state.
- * `profile` sets width/height; it defaults to the device target, and only the
- * editor preview overrides it with the simulator's profile.
+ * `profile` sets width/height and which Display's eInk settings apply; it defaults
+ * to the device target, and only the editor preview overrides it with the
+ * simulator's profile.
  */
 export function toBentoConfig(
   boxes: readonly EditorBox[] = getBoxes(),
   profile: DeviceProfilePreset = TARGET_PROFILE,
 ): BentoConfig {
+  const { fontSize, fontWeight, cornerRadius, padding, showHeaders } = getDisplaySettings(
+    profile.id,
+  );
   return {
     boxes: boxes.map(toBentoBox),
     refreshesPerDay: getRefreshesPerDay(),
-    showHeaders: getShowHeaders(),
-    fontSize: getFontSize(),
-    fontWeight: getFontWeight(),
-    cornerRadius: getCornerRadius(),
-    padding: getPadding(),
+    showHeaders,
+    fontSize,
+    fontWeight,
+    cornerRadius,
+    padding,
     width: profile.widthPx,
     height: profile.heightPx,
   };

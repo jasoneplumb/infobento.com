@@ -4,7 +4,7 @@
  * Displays one orientation at a time, toggled by the Landscape checkbox.
  */
 
-import { getBoxes, getDeviceProfile, getCornerRadius } from '../state';
+import { getBoxes, getDeviceProfile, getCornerRadius, getLandscape, setLandscape } from '../state';
 import { toBentoConfig } from '../config-map';
 import { lookupUtcOffset } from '../api';
 import { resolveDateOffsets } from '@infobento/data';
@@ -16,27 +16,15 @@ let _pendingRequest: AbortController | undefined;
 let _debounceTimer: ReturnType<typeof setTimeout> | undefined;
 let _containerId: string | undefined;
 
-// -- Landscape orientation view preference (per-browser, issue #159) ---------
+// -- Landscape orientation view preference (issue #159) -----------------------
 //
 // Orientation is a *view* preference, not part of BentoConfig — it must never
-// leak into the exported/cloud-synced config. So it persists under its own
-// localStorage key, independent of the editor's config state. It defaults to
-// landscape because every firmware sketch requests `?orientation=landscape`
-// (the device always shows landscape), so the preview should match the device
-// on first load rather than resetting to portrait each reload.
-const ORIENTATION_KEY = 'infobento-landscape';
-
-function loadOrientation(): boolean {
-  try {
-    const saved = localStorage.getItem(ORIENTATION_KEY);
-    if (saved === null) return true; // default: landscape
-    return saved === 'true';
-  } catch {
-    return true; // storage unavailable — fall back to the landscape default
-  }
-}
-
-let _showLandscape = loadOrientation();
+// leak into the exported/cloud-synced config. Each Display remembers its own
+// (state.ts keeps it under its own localStorage key, apart from the editor's
+// config). It defaults to landscape because every firmware sketch requests
+// `?orientation=landscape` (the device always shows landscape), so the preview
+// should match the device on first load rather than resetting to portrait each
+// reload.
 
 // Box ids that actually render in each orientation (the rest were dropped — they
 // don't fit the panel). Drives the editor's "rendered vs. won't-fit" indicator.
@@ -51,7 +39,7 @@ export function onRenderedBoxIds(cb: (ids: ReadonlySet<string> | null) => void):
 /** The box ids rendered in the currently-shown orientation (null until first fetch). */
 export function getActiveRenderedIds(): ReadonlySet<string> | null {
   if (!_renderedIds) return null;
-  return new Set(_showLandscape ? _renderedIds.landscape : _renderedIds.portrait);
+  return new Set(getLandscape() ? _renderedIds.landscape : _renderedIds.portrait);
 }
 
 function emitRenderedIds(): void {
@@ -65,19 +53,14 @@ export function renderPreview(containerId: string): void {
   _debounceTimer = setTimeout(() => renderPreviewNow(containerId), 150);
 }
 
-/** The persisted landscape view preference (defaults to landscape). Used to
- *  initialize the toggle checkbox on load so it matches what the preview shows. */
+/** The selected Display's landscape view preference (defaults to landscape). Used
+ *  to initialize the toggle checkbox so it matches what the preview shows. */
 export function getPreviewOrientation(): boolean {
-  return _showLandscape;
+  return getLandscape();
 }
 
 export function setPreviewOrientation(landscape: boolean): void {
-  _showLandscape = landscape;
-  try {
-    localStorage.setItem(ORIENTATION_KEY, String(landscape));
-  } catch {
-    // Storage full or unavailable — the preference just won't survive reload.
-  }
+  setLandscape(landscape);
   if (_containerId) mountActivePreview(_containerId);
   // The dropped set differs per orientation — refresh the editor indicator.
   emitRenderedIds();
@@ -96,8 +79,9 @@ function mountActivePreview(containerId: string): void {
   if (!display || !_imgLandscape || !_imgPortrait) return;
   display.innerHTML = '';
   const div = document.createElement('div');
-  div.className = `eink-preview-pair ${_showLandscape ? 'landscape' : 'portrait'}`;
-  div.appendChild(_showLandscape ? _imgLandscape : _imgPortrait);
+  const landscape = getLandscape();
+  div.className = `eink-preview-pair ${landscape ? 'landscape' : 'portrait'}`;
+  div.appendChild(landscape ? _imgLandscape : _imgPortrait);
   display.appendChild(div);
 }
 
