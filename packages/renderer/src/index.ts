@@ -8,6 +8,8 @@ import type {
   BentoConfig,
   BentoBox,
   DeviceProfile,
+  DeviceProfilePreset,
+  GrayModel,
   LayoutBox,
   LayoutResult,
 } from '@infobento/core';
@@ -24,11 +26,11 @@ import {
   roundedRectSDF,
   setPixel,
   setNativePixel,
-  maxNativeLevel,
+  aaLevel,
+  toneLevel,
   GRAY_WHITE,
   GRAY_LIGHT,
   GRAY_DARK,
-  GRAY_BLACK,
 } from './draw.js';
 import { renderTextBox, renderPlaceholderBox } from './boxes/text.js';
 import { renderWeatherBox } from './boxes/weather.js';
@@ -48,40 +50,57 @@ import { renderStocksBox } from './boxes/stocks.js';
 import { renderHoroscopeBox } from './boxes/horoscope.js';
 import { renderOnThisDayBox } from './boxes/onthisday.js';
 import { renderHolidaysBox } from './boxes/holidays.js';
-import type { FrameBuffer } from './types.js';
+import type { FrameBuffer, RenderOptions } from './types.js';
 import type { FontMetrics } from './font-metrics.js';
 import { computeFontMetrics } from './font-metrics.js';
 
 // Re-export PNG conversion, types, and font metrics
 export { frameToPng } from './png.js';
 export { rotateFrameBuffer90 } from './draw.js';
-export type { FrameBuffer } from './types.js';
+export type { FrameBuffer, RenderOptions } from './types.js';
 export { computeFontMetrics, DEFAULT_FONT_SIZE } from './font-metrics.js';
 export type { FontMetrics } from './font-metrics.js';
 
 /**
- * intent: Look up the frame buffer depth for a panel size, in either orientation
- * effect: Sizes outside DEVICE_PROFILES render at 2 bits
+ * intent: Look up the panel for a size, in either orientation
+ * effect: undefined for sizes outside DEVICE_PROFILES, which render at 2 bits
  */
-function panelDepth(device: DeviceProfile): 2 | 4 {
+function findPanel(device: DeviceProfile): DeviceProfilePreset | undefined {
   const long = Math.max(device.widthPx, device.heightPx);
   const short = Math.min(device.widthPx, device.heightPx);
-  const panel = DEVICE_PROFILES.find((p) => p.widthPx === long && p.heightPx === short);
-  return panel?.bitsPerPixel ?? 2;
+  return DEVICE_PROFILES.find((p) => p.widthPx === long && p.heightPx === short);
+}
+
+/**
+ * intent: Decide the depth a frame is drawn at, and the gray model it draws through
+ * method: the panel's own depth, or 4 bits on request where the panel can show 16
+ *   levels: through its gray model, or evenly spaced if it has none (the E1003)
+ */
+function frameFormat(
+  device: DeviceProfile,
+  options?: RenderOptions,
+): { bitsPerPixel: 2 | 4; grayModel?: GrayModel } {
+  const panel = findPanel(device);
+  if (options?.bitsPerPixel === 4 && panel?.grayModel) {
+    return { bitsPerPixel: 4, grayModel: panel.grayModel };
+  }
+  return { bitsPerPixel: panel?.bitsPerPixel ?? 2 };
 }
 
 /**
  * intent: Create an empty (white) frame buffer for the target display
- * method: Allocates a Uint8Array packed at the panel's bit depth
+ * method: Allocates a Uint8Array packed at the frame's bit depth
  */
 export function createFrameBuffer(
   device: DeviceProfile = { widthPx: DISPLAY_WIDTH, heightPx: DISPLAY_HEIGHT, deviceId: '' },
+  options?: RenderOptions,
 ): FrameBuffer {
-  const bitsPerPixel = panelDepth(device);
+  const { bitsPerPixel, grayModel } = frameFormat(device, options);
   return {
     width: device.widthPx,
     height: device.heightPx,
     bitsPerPixel,
+    ...(grayModel ? { grayModel } : {}),
     data: new Uint8Array(frameBufferBytes(device.widthPx, device.heightPx, bitsPerPixel)),
   };
 }
@@ -336,18 +355,22 @@ function buildRenderLayout(
   return { layout, metrics, showHeaders };
 }
 
-export function render(config: BentoConfig, device?: DeviceProfile): FrameBuffer {
+export function render(
+  config: BentoConfig,
+  device?: DeviceProfile,
+  options?: RenderOptions,
+): FrameBuffer {
   const { layout, metrics, showHeaders } = buildRenderLayout(config, device);
-  const fb = createFrameBuffer(layout.device);
+  const fb = createFrameBuffer(layout.device, options);
 
-  // Fill background (gaps + margins) with dark grey when boxes exist
+  // Native level of the dark field (the gaps and margins), the top of the corner blend.
+  const fieldLevel = toneLevel(fb, GRAY_DARK);
+  // Fill the field when boxes exist: the level in every pixel (0xAA at both
+  // depths without a gray model).
   if (layout.boxes.length > 0) {
-    // GRAY_DARK in every pixel is 0xAA at both depths (2 0b10, or 10 0b1010).
-    fb.data.fill(0xaa);
+    fb.data.fill(fieldLevel * (fb.bitsPerPixel === 4 ? 0x11 : 0x55));
   }
 
-  // Native level of the dark field, the top of the 4-bit corner blend.
-  const fieldLevel = (GRAY_DARK * maxNativeLevel(fb)) / GRAY_BLACK;
   const radiusLevel = config.cornerRadius ?? 3;
   const cornerRadius = radiusLevel * 4; // 0=0px, 3=12px (default), 5=20px
   const SS = 3; // 3×3 supersampling for smooth rounded-corner coverage
@@ -374,6 +397,10 @@ export function render(config: BentoConfig, device?: DeviceProfile): FrameBuffer
         if (inside === 0) continue; // fully outside → leave the dark field
         if (inside === SS * SS) {
           setPixel(fb, x + px, y + py, GRAY_WHITE);
+        } else if (fb.grayModel) {
+          // The measured level nearest the field's share of this pixel.
+          const fieldShare = 1 - inside / (SS * SS);
+          setNativePixel(fb, x + px, y + py, aaLevel(fb.grayModel, fieldLevel, fieldShare, 0));
         } else if (fb.bitsPerPixel === 2) {
           setPixel(fb, x + px, y + py, GRAY_LIGHT);
         } else {
@@ -401,7 +428,7 @@ export interface DualRenderResult {
  * method: Call render() twice with different DeviceProfiles
  * effect: Device can switch orientations without an API round-trip
  */
-export function renderBoth(config: BentoConfig): DualRenderResult {
+export function renderBoth(config: BentoConfig, options?: RenderOptions): DualRenderResult {
   // Treat config.width/height (if set) as the panel's native dimensions and
   // derive both orientations from them, so the dual preview matches any panel.
   const w = config.width ?? DISPLAY_WIDTH;
@@ -411,8 +438,8 @@ export function renderBoth(config: BentoConfig): DualRenderResult {
   // Strip the single-value override so render() uses the per-orientation device.
   const base: BentoConfig = { ...config, width: undefined, height: undefined };
   return {
-    landscape: render(base, { widthPx: long, heightPx: short, deviceId: 'infobento' }),
-    portrait: render(base, { widthPx: short, heightPx: long, deviceId: 'infobento' }),
+    landscape: render(base, { widthPx: long, heightPx: short, deviceId: 'infobento' }, options),
+    portrait: render(base, { widthPx: short, heightPx: long, deviceId: 'infobento' }, options),
   };
 }
 

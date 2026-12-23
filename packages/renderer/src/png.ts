@@ -22,12 +22,18 @@ export function frameToPng(fb: FrameBuffer, scale = 3): Uint8Array {
   const outHeight = fb.height * scale;
   const png = new PNG({ width: outWidth, height: outHeight, colorType: 0 });
 
-  // 8-bit step per native level: 0x55 at 2 bits, 0x11 at 4 bits.
-  const grayStep = 0xff / maxNativeLevel(fb);
+  // 8-bit gray per native level: even steps (0x55 at 2 bits, 0x11 at 4), or, on a
+  // frame with a gray model, by the level's measured darkness.
+  const model = fb.grayModel;
+  const grayOf = Array.from({ length: maxNativeLevel(fb) + 1 }, (_, level) =>
+    model
+      ? Math.round(0xff * (1 - (model.darkness[level] ?? 0)))
+      : 0xff - (level * 0xff) / maxNativeLevel(fb),
+  );
 
   for (let srcY = 0; srcY < fb.height; srcY++) {
     for (let srcX = 0; srcX < fb.width; srcX++) {
-      const gray = 0xff - getPixel(fb, srcX, srcY) * grayStep;
+      const gray = grayOf[getPixel(fb, srcX, srcY)] ?? 0xff;
 
       // Fill scale×scale block in output
       for (let dy = 0; dy < scale; dy++) {

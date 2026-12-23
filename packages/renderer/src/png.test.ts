@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { PNG } from 'pngjs';
-import { render, renderBoth, rotateFrameBuffer90, frameToPng } from './index.js';
-import { getPixel } from './draw.js';
-import type { BentoConfig } from '@infobento/core';
+import { render, renderBoth, rotateFrameBuffer90, frameToPng, createFrameBuffer } from './index.js';
+import { getPixel, setNativePixel, aaLevel } from './draw.js';
+import { DEVICE_PROFILES } from '@infobento/core';
+import type { BentoConfig, GrayModel } from '@infobento/core';
 import type { FrameBuffer } from './types.js';
 
 const textConfig: BentoConfig = {
@@ -123,5 +124,78 @@ describe('16-level panels (reTerminal E1003): render to PNG', () => {
     const fb = render({ ...config, width: 800, height: 480 });
     expect(fb.bitsPerPixel).toBe(2);
     expect(fb.data.length).toBe(200 * 480);
+  });
+});
+
+describe('E1001 gray model (#344)', () => {
+  const e1001: BentoConfig = { ...textConfig, width: 800, height: 480 };
+  const model = DEVICE_PROFILES.find((p) => p.id === 'seeed-reterminal-e1001')
+    ?.grayModel as GrayModel;
+
+  const levelsOf = (fb: FrameBuffer): Set<number> => {
+    const levels = new Set<number>();
+    for (const byte of fb.data) levels.add(byte >> 4).add(byte & 0x0f);
+    return levels;
+  };
+
+  it('draws at 2 bits unless 4 are asked for, and then through the panel model', () => {
+    const plain = render(e1001);
+    expect(plain.bitsPerPixel).toBe(2);
+    expect(plain.grayModel).toBeUndefined();
+
+    const fb = render(e1001, undefined, { bitsPerPixel: 4 });
+    expect(fb.bitsPerPixel).toBe(4);
+    expect(fb.grayModel?.toneLevels).toEqual([0, 2, 8, 15]);
+    expect(fb.data.length).toBe(192_000);
+    expect(renderBoth(e1001, { bitsPerPixel: 4 }).portrait.grayModel).toBe(fb.grayModel);
+  });
+
+  it('ignores the request on a panel with no 16-level support', () => {
+    const fb = render({ ...textConfig, width: 920, height: 680 }, undefined, { bitsPerPixel: 4 });
+    expect(fb.bitsPerPixel).toBe(2);
+    expect(fb.grayModel).toBeUndefined();
+  });
+
+  it('fills the field at the dark gray level and draws text edges with levels between', () => {
+    const fb = render(e1001, undefined, { bitsPerPixel: 4 });
+    expect(fb.data[0]).toBe(0x88); // the margin: level 8 in both nibbles
+    const levels = levelsOf(fb);
+    expect(levels.has(15)).toBe(true); // black ink
+    const edges = [...levels].filter((l) => l > 0 && l < 8);
+    expect(edges.length).toBeGreaterThanOrEqual(3); // an edge ramp, not three tones
+  });
+
+  it('picks the measured level nearest the coverage, never darker than the tone', () => {
+    expect(aaLevel(model, 15, 0, 0)).toBe(0);
+    expect(aaLevel(model, 15, 1)).toBe(15);
+    expect(aaLevel(model, 8, 1)).toBe(8); // dark gray stays dark gray
+    expect(aaLevel(model, 2, 1)).toBe(2); // light gray stays light gray
+    for (const tone of [2, 8, 15]) {
+      let last = 0;
+      for (let c = 0; c <= 100; c++) {
+        const level = aaLevel(model, tone, c / 100);
+        expect(level).toBeGreaterThanOrEqual(last); // darker as coverage grows
+        expect(level).toBeLessThanOrEqual(tone);
+        last = level;
+      }
+    }
+  });
+
+  it('exports a PNG whose grays follow the measured darkness', () => {
+    const fb = createFrameBuffer(
+      { widthPx: 800, heightPx: 480, deviceId: '' },
+      { bitsPerPixel: 4 },
+    );
+    setNativePixel(fb, 0, 0, 2);
+    setNativePixel(fb, 1, 0, 8);
+    setNativePixel(fb, 2, 0, 15);
+    const png = PNG.sync.read(Buffer.from(frameToPng(fb, 1)));
+    // Levels 2, 8 and 15, then an untouched white pixel.
+    expect([0, 1, 2, 3].map((x) => png.data[x * 4])).toEqual([154, 47, 0, 255]);
+  });
+
+  it('keeps the model through rotation', () => {
+    const fb = render(e1001, undefined, { bitsPerPixel: 4 });
+    expect(rotateFrameBuffer90(fb).grayModel).toBe(fb.grayModel);
   });
 });

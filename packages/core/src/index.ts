@@ -56,7 +56,7 @@ export {
   DEFAULT_PROFILE_ID,
   splitLeftFraction,
 } from './constants.js';
-export type { DeviceProfilePreset } from './constants.js';
+export type { DeviceProfilePreset, GrayModel } from './constants.js';
 
 // Re-export stock duration presets
 export { STOCK_DURATIONS, DEFAULT_STOCK_DURATION } from './types.js';

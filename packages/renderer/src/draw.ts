@@ -4,7 +4,7 @@
  * Pattern: Pure functions operating on mutable Uint8Array — no allocations per call
  */
 
-import { frameBufferBytes } from '@infobento/core';
+import { frameBufferBytes, type GrayModel } from '@infobento/core';
 import type { FrameBuffer } from './index.js';
 import {
   rasterizeText,
@@ -38,6 +38,46 @@ function toneStep(fb: FrameBuffer): number {
   return maxNativeLevel(fb) / GRAY_BLACK;
 }
 
+/**
+ * intent: The native level a gray tone (0 white ... 3 black) is drawn at
+ * method: its level in the panel's gray model when the frame has one, else an even
+ *   share of the buffer's levels
+ */
+export function toneLevel(fb: FrameBuffer, tone: number): number {
+  return fb.grayModel?.toneLevels[tone] ?? tone * toneStep(fb);
+}
+
+/** Coverage added before an edge pixel is mapped to a level, so thin stems don't
+ *  fade: the gray-model counterpart of AA_THRESHOLD. */
+const AA_COVERAGE_BIAS = 0.05;
+
+/**
+ * intent: Pick the native level for an anti-aliased edge pixel of an element drawn
+ *   at `toneNative`, on a panel with a gray model
+ * method: target darkness = (coverage + bias) × the darkness of the tone's level;
+ *   take the measured level nearest to it, at or below the tone's level (the darker
+ *   one on a tie). Nearest by measured darkness, so levels that look alike are
+ *   not wasted on a ramp.
+ */
+export function aaLevel(
+  model: GrayModel,
+  toneNative: number,
+  coverage: number,
+  bias: number = AA_COVERAGE_BIAS,
+): number {
+  const target = Math.min(1, coverage + bias) * (model.darkness[toneNative] ?? 1);
+  let best = 0;
+  let bestDistance = Infinity;
+  for (let level = 0; level <= toneNative; level++) {
+    const distance = Math.abs((model.darkness[level] ?? 0) - target);
+    if (distance <= bestDistance) {
+      best = level;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
 /** Pixel (x, y) lives in byte byteIndexOf, shifted left by shiftOf. */
 function byteIndexOf(fb: FrameBuffer, x: number, y: number): number {
   const perByte = 8 / fb.bitsPerPixel;
@@ -69,7 +109,7 @@ export function setNativePixel(fb: FrameBuffer, x: number, y: number, level: num
  * level: 0=white, 1=light gray, 2=dark gray, 3=black (default)
  */
 export function setPixel(fb: FrameBuffer, x: number, y: number, level: number = GRAY_BLACK): void {
-  setNativePixel(fb, x, y, level * toneStep(fb));
+  setNativePixel(fb, x, y, toneLevel(fb, level));
 }
 
 /**
@@ -103,6 +143,7 @@ export function rotateFrameBuffer90(fb: FrameBuffer, direction: 'cw' | 'ccw' = '
     width: newWidth,
     height: newHeight,
     bitsPerPixel: fb.bitsPerPixel,
+    ...(fb.grayModel ? { grayModel: fb.grayModel } : {}),
     data: new Uint8Array(frameBufferBytes(newWidth, newHeight, fb.bitsPerPixel)),
   };
   for (let dy = 0; dy < newHeight; dy++) {
@@ -177,6 +218,13 @@ export function drawRoundedRect(
 
       if (coverage <= 0.01) continue;
 
+      // With a gray model the border takes the measured level nearest its coverage.
+      if (fb.grayModel) {
+        const native = aaLevel(fb.grayModel, toneLevel(fb, level), coverage, 0);
+        if (native > 0) setNativePixel(fb, x + px, y + py, native);
+        continue;
+      }
+
       // Map coverage to grey level for antialiasing. Borders intentionally use
       // this geometric SDF bucketing, distinct from the proportional typographic
       // ramp in blitRaster (floor(coverage*level + AA_THRESHOLD)) — don't unify.
@@ -231,7 +279,8 @@ const AA_THRESHOLD = 0.6;
  * Blit a rasterized glyph bitmap into the frame buffer at its native depth.
  * Coverage (0.0-1.0) maps proportionally to the text color's tonal range
  * (`floor(coverage * target + AA_THRESHOLD)`, where target is the tone's native
- * level), so each color gets a real edge ramp; 4-bit buffers get a finer one.
+ * level), so each color gets a real edge ramp; 4-bit buffers get a finer one. With
+ * a gray model the level is the measured one nearest the coverage (see aaLevel).
  * The `level` parameter is the text's target darkness (e.g. GRAY_DARK = dark gray).
  */
 function blitRaster(
@@ -243,7 +292,8 @@ function blitRaster(
   height: number,
   level: number = GRAY_BLACK,
 ): void {
-  const target = level * toneStep(fb);
+  const target = toneLevel(fb, level);
+  const model = fb.grayModel;
   for (let row = 0; row < height; row++) {
     for (let col = 0; col < width; col++) {
       const coverage = data[row * width + col] ?? 0;
@@ -254,7 +304,9 @@ function blitRaster(
       // non-black text. AA_THRESHOLD biases edge weight (crisp ↔ bold).
       // At 2 bits, GRAY_LIGHT text is binary 0/1 with an effective ~40%
       // coverage threshold — an inherent limit of 4-level depth, not a ramp.
-      const gray = Math.min(target, Math.floor(coverage * target + AA_THRESHOLD));
+      const gray = model
+        ? aaLevel(model, target, coverage)
+        : Math.min(target, Math.floor(coverage * target + AA_THRESHOLD));
       if (gray > 0) setNativePixel(fb, x + col, y + row, gray);
     }
   }

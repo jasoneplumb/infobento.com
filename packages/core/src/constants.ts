@@ -32,6 +32,16 @@ export const DEFAULT_DEVICE: DeviceProfile = {
   deviceId: 'infobento-5.76',
 };
 
+/** How a panel's native gray levels look, and which level each renderer tone
+ *  (white, light gray, dark gray, black) is drawn at when frames use all of them. */
+export interface GrayModel {
+  /** Darkness of each native level as a share of the white-to-darkest range:
+   *  0 for level 0 (white), 1 for the last level, rising in between. */
+  readonly darkness: readonly number[];
+  /** The native level of each tone, indexed 0 = white ... 3 = black. */
+  readonly toneLevels: readonly [number, number, number, number];
+}
+
 /** A named display resolution the web simulator can switch between.
  *  `widthPx`/`heightPx` are the native landscape dimensions (long × short).
  *  `widthMm`/`heightMm` are the panel's physical active-area size (same
@@ -47,6 +57,9 @@ export interface DeviceProfilePreset {
   readonly heightMm: number;
   /** Frame buffer depth: 2 = 4 gray levels, 4 = 16 gray levels. */
   readonly bitsPerPixel: 2 | 4;
+  /** Measured levels of a panel that can draw 16 of them at a depth of 2 by
+   *  default: frames use them only when 4 bits are asked for. */
+  readonly grayModel?: GrayModel;
 }
 
 /** Display resolutions selectable in the web simulator. Add new panels here —
@@ -60,6 +73,17 @@ export const DEVICE_PROFILES: readonly [DeviceProfilePreset, ...DeviceProfilePre
     widthMm: 163.2,
     heightMm: 97.92,
     bitsPerPixel: 2,
+    // Measured on the E1001 from a photo of sixteen bars, each located by its own
+    // edges: levels 0-15 are 0-12, 14, 17 and 20 frames of black drive in single-frame
+    // passes. Darkness is the share of the white-to-level-15 brightness range (photo
+    // brightness 193.6 down to 51.5). Light gray is level 2, dark gray level 8, black 15.
+    grayModel: {
+      darkness: [
+        0, 0.186, 0.398, 0.543, 0.644, 0.713, 0.754, 0.79, 0.815, 0.844, 0.873, 0.894, 0.914, 0.942,
+        0.973, 1,
+      ],
+      toneLevels: [0, 2, 8, 15],
+    },
   },
   {
     id: 'seeed-reterminal-e1003',
