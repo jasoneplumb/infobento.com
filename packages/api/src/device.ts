@@ -84,12 +84,37 @@ export type PanelDeclaration =
   | { readonly kind: 'supported'; readonly panel: PanelSize }
   | { readonly kind: 'unsupported'; readonly raw: string };
 
-/** The validators and panel size a device sent with a frame pull. */
+/**
+ * What the device said about the frame depth it wants in the `X-Panel-Depth`
+ * request header (#345). `absent` = older firmware, which keeps getting the
+ * panel's own depth; `unsupported` = anything but `2` or `4`, which the route
+ * answers with a 422 like a bad `X-Panel`.
+ */
+export type DepthDeclaration =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'supported'; readonly bitsPerPixel: 2 | 4 }
+  | { readonly kind: 'unsupported'; readonly raw: string };
+
+/** The `X-Panel-Depth` values the server accepts, for the 422 body and log line. */
+export const SUPPORTED_DEPTHS: readonly string[] = ['2', '4'];
+
+/** Parse the `X-Panel-Depth` header: exactly `2` or `4`, nothing else. */
+export function parseDepthDeclaration(raw: string | null | undefined): DepthDeclaration {
+  if (raw === null || raw === undefined) return { kind: 'absent' };
+  const value = raw.trim();
+  if (value === '2') return { kind: 'supported', bitsPerPixel: 2 };
+  if (value === '4') return { kind: 'supported', bitsPerPixel: 4 };
+  return { kind: 'unsupported', raw: value };
+}
+
+/** The validators, panel size and frame depth a device sent with a frame pull. */
 export interface FramePullRequest {
   readonly ifModifiedSince?: string | null;
   readonly ifNoneMatch?: string | null;
   /** Declared panel size; null/omitted renders at the config's width/height. */
   readonly panel?: PanelSize | null;
+  /** Frame depth asked for; null/omitted gets the panel's own depth. */
+  readonly depth?: 2 | 4 | null;
 }
 
 /** `WIDTHxHEIGHT` in decimal pixels without leading zeros, e.g. `800x480`. */
@@ -127,9 +152,26 @@ export const SUPPORTED_PANELS: readonly string[] = DEVICE_PROFILES.map(formatPan
 export type FrameVariant = 'both' | Orientation;
 
 /**
+ * Whether a pull is drawn at 4 bits through the panel's gray model: asked for with
+ * `X-Panel-Depth: 4`, from a device that declared its size, on a panel that draws 16
+ * levels at a depth of 2 by default. Every other pull (no request, an undeclared
+ * size, a panel that cannot, one that is natively 4-bit) draws at the panel's own
+ * depth, exactly as before.
+ */
+function opensGrayModel(req: FramePullRequest): boolean {
+  const { panel, depth } = req;
+  if (!panel || depth !== 4) return false;
+  return DEVICE_PROFILES.some(
+    (p) => p.widthPx === panel.widthPx && p.heightPx === panel.heightPx && p.grayModel,
+  );
+}
+
+/**
  * The frame validator: the effective freshness second, the size the frame is
  * rendered at, and which representation it is. A validator issued for one panel
- * size, orientation, or endpoint can never answer 304 for another. Without a
+ * size, orientation, or endpoint can never answer 304 for another, and neither
+ * can one issued for 2-bit frames for a 4-bit pull (`-4bpp`; 2-bit validators
+ * keep their original form). Without a
  * declared panel the size comes from the stored config, whose edits already
  * advance `last_modified`, so the token `config` suffices — and keeps the 304
  * path free of a `config_json` parse.
@@ -138,9 +180,10 @@ export function frameETag(
   effectiveMs: number,
   panel: PanelSize | null,
   variant: FrameVariant,
+  fourBit = false,
 ): string {
   const size = panel ? formatPanel(panel) : 'config';
-  return `"${Math.floor(effectiveMs / 1000)}-${size}-${variant}"`;
+  return `"${Math.floor(effectiveMs / 1000)}-${size}-${variant}${fourBit ? '-4bpp' : ''}"`;
 }
 
 /** RFC 9110 `If-None-Match` evaluation for GET (weak comparison, `*` matches). */
@@ -272,7 +315,8 @@ async function pullDeviceFrames(
   // If-Modified-Since when both are sent (RFC 9110 §13.2.2); older firmware
   // sends only the latter.
   const effectiveMs = effectiveLastModified(device, nowMs);
-  const etag = frameETag(effectiveMs, panel, variant);
+  const fourBit = opensGrayModel(req);
+  const etag = frameETag(effectiveMs, panel, variant, fourBit);
   const fresh = { lastModifiedMs: effectiveMs, etag, refreshIntervalSec };
   // An empty If-None-Match carries no validator, so it falls through to IMS.
   const ifNoneMatch = req.ifNoneMatch?.trim();
@@ -301,7 +345,7 @@ async function pullDeviceFrames(
     ? { ...hydrated, width: panel.widthPx, height: panel.heightPx }
     : hydrated;
   try {
-    const dual = renderBoth(sized);
+    const dual = renderBoth(sized, fourBit ? { bitsPerPixel: 4 } : undefined);
     return { status: 200, dual, ...fresh };
   } catch (e) {
     return { status: 500, error: e instanceof Error ? e.message : 'render failed' };

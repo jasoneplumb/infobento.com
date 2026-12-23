@@ -61,7 +61,9 @@ import {
   getDeviceFrameForPull,
   getDeviceFramesForPull,
   parseOrientation,
+  parseDepthDeclaration,
   parsePanelDeclaration,
+  SUPPORTED_DEPTHS,
   SUPPORTED_PANELS,
   type FrameFreshness,
   type FramePullRequest,
@@ -622,11 +624,12 @@ app.get('/api/device/:id/config', (c) => {
 });
 
 /**
- * Read a frame pull's validators and the device's `X-Panel` declaration (#288).
- * A declared size outside `DEVICE_PROFILES` gets a distinct 422 instead of a
- * frame the device would discard — and a server log line, so the mismatch is
- * visible somewhere other than the device's serial console. The id is logged
- * only as a short prefix: it is the device's bearer secret.
+ * Read a frame pull's validators and the device's `X-Panel` (#288) and
+ * `X-Panel-Depth` (#345) declarations. A declared size outside `DEVICE_PROFILES`,
+ * or a depth other than 2 or 4, gets a distinct 422 instead of a frame the device
+ * would discard — and a server log line, so the mismatch is visible somewhere other
+ * than the device's serial console. The id is logged only as a short prefix: it is
+ * the device's bearer secret.
  */
 function readFramePull(
   c: Context,
@@ -644,12 +647,23 @@ function readFramePull(
     const body = { error: 'unsupported_panel', panel, supported: SUPPORTED_PANELS };
     return { ok: false, response: c.json(body, 422) };
   }
+  const depth = parseDepthDeclaration(c.req.header('x-panel-depth'));
+  if (depth.kind === 'unsupported') {
+    const raw = depth.raw.slice(0, 16);
+    console.warn(
+      `Frame pull rejected: device ${id.slice(0, 8)}… declared unsupported depth ` +
+        `${JSON.stringify(raw)} (supported: ${SUPPORTED_DEPTHS.join(', ')})`,
+    );
+    const body = { error: 'unsupported_depth', depth: raw, supported: SUPPORTED_DEPTHS };
+    return { ok: false, response: c.json(body, 422) };
+  }
   return {
     ok: true,
     req: {
       ifModifiedSince: c.req.header('if-modified-since') ?? null,
       ifNoneMatch: c.req.header('if-none-match') ?? null,
       panel: declared.kind === 'supported' ? declared.panel : null,
+      depth: depth.kind === 'supported' ? depth.bitsPerPixel : null,
     },
   };
 }
@@ -659,8 +673,9 @@ function frameFreshnessHeaders(result: FrameFreshness): Record<string, string> {
   const headers: Record<string, string> = {
     'Last-Modified': formatHttpDate(result.lastModifiedMs),
     ETag: result.etag,
-    // The declared panel decides the render size, so it is part of the cache key.
-    Vary: 'X-Panel',
+    // The declared panel decides the render size, and the declared depth the frame
+    // format, so both are part of the cache key.
+    Vary: 'X-Panel, X-Panel-Depth',
   };
   // Wake-cadence hint so the device's deep-sleep tracks the configured interval
   // (issue #152). Omitted when scheduled refresh is disabled — the firmware then

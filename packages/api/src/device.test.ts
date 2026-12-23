@@ -9,6 +9,7 @@ import {
   getDeviceFrameForPull,
   getDeviceFramesForPull,
   isNotModified,
+  parseDepthDeclaration,
   parseOrientation,
   parsePanelDeclaration,
   refreshIntervalSeconds,
@@ -367,6 +368,12 @@ describe('frameETag / etagMatches', () => {
     expect(frameETag(ms, null, 'landscape')).toBe('"1700000000-config-landscape"');
   });
 
+  it('marks a 4-bit validator, and leaves 2-bit ones in their original form (#345)', () => {
+    const panel = { widthPx: 800, heightPx: 480 };
+    expect(frameETag(ms, panel, 'both', true)).toBe('"1700000000-800x480-both-4bpp"');
+    expect(frameETag(ms, panel, 'both', false)).toBe(frameETag(ms, panel, 'both'));
+  });
+
   it('matches exact, weak, listed, and wildcard If-None-Match values', () => {
     const tag = '"1700000000-800x480-both"';
     expect(etagMatches(tag, tag)).toBe(true);
@@ -570,5 +577,115 @@ describe('refreshIntervalSeconds', () => {
     expect(refreshIntervalSeconds(1)).toBe(15);
     // Override wins even when refresh is otherwise disabled.
     expect(refreshIntervalSeconds(0)).toBe(15);
+  });
+});
+
+describe('parseDepthDeclaration (#345)', () => {
+  it('is absent when the header is missing (older firmware)', () => {
+    expect(parseDepthDeclaration(undefined)).toEqual({ kind: 'absent' });
+    expect(parseDepthDeclaration(null)).toEqual({ kind: 'absent' });
+  });
+
+  it('accepts exactly 2 and 4, tolerating surrounding space', () => {
+    expect(parseDepthDeclaration('2')).toEqual({ kind: 'supported', bitsPerPixel: 2 });
+    expect(parseDepthDeclaration(' 4 ')).toEqual({ kind: 'supported', bitsPerPixel: 4 });
+  });
+
+  it.each(['', '3', '8', '04', '4 bits', 'four'])('rejects %j as unsupported', (raw) => {
+    expect(parseDepthDeclaration(raw)).toEqual({ kind: 'unsupported', raw: raw.trim() });
+  });
+});
+
+describe('frame pulls at 4 bits (#345)', () => {
+  let db: DB;
+  const E1001 = { widthPx: 800, heightPx: 480 } as const;
+  const GDEH = { widthPx: 920, heightPx: 680 } as const;
+  const E1003 = { widthPx: 1872, heightPx: 1404 } as const;
+  beforeEach(() => {
+    db = createDb(':memory:');
+    delete process.env['INFOBENTO_DATA_BUCKET_SECONDS'];
+  });
+
+  type Seeded = { id: string; lastModifiedMs: number };
+  async function pull(
+    device: Seeded,
+    panel: { readonly widthPx: number; readonly heightPx: number } | null,
+    depth: 2 | 4 | null,
+    ifNoneMatch?: string,
+  ) {
+    return getDeviceFramesForPull(
+      db,
+      device.id,
+      { panel, depth, ...(ifNoneMatch ? { ifNoneMatch } : {}) },
+      makeDeps(),
+      device.lastModifiedMs,
+    );
+  }
+
+  it('draws the E1001 at 4 bits when asked, with a 4-bit validator', async () => {
+    const r = await pull(seedDeviceWithConfig(db), E1001, 4);
+    if (r.status !== 200) throw new Error('unreachable');
+    expect(r.landscape).toMatchObject({ width: 800, height: 480, bitsPerPixel: 4 });
+    expect(r.portrait).toMatchObject({ width: 800, height: 480, bitsPerPixel: 4 });
+    expect(r.landscape.data.byteLength).toBe(192_000);
+    expect(r.portrait.data.byteLength).toBe(192_000);
+    expect(r.etag).toMatch(/^"\d+-800x480-both-4bpp"$/);
+  });
+
+  it('draws one orientation at 4 bits too', async () => {
+    const { id, lastModifiedMs } = seedDeviceWithConfig(db);
+    const r = await getDeviceFrameForPull(
+      db,
+      id,
+      'landscape',
+      { panel: E1001, depth: 4 },
+      makeDeps(),
+      lastModifiedMs,
+    );
+    if (r.status !== 200) throw new Error('unreachable');
+    expect(r.bitsPerPixel).toBe(4);
+    expect(r.data.byteLength).toBe(192_000);
+  });
+
+  it('keeps 2 bits, and the original validator, without a request or when 2 is asked for', async () => {
+    const device = seedDeviceWithConfig(db);
+    for (const depth of [null, 2] as const) {
+      const r = await pull(device, E1001, depth);
+      if (r.status !== 200) throw new Error('unreachable');
+      expect(r.landscape.bitsPerPixel).toBe(2);
+      expect(r.landscape.data.byteLength).toBe(96_000);
+      expect(r.etag).toMatch(/^"\d+-800x480-both"$/);
+    }
+  });
+
+  it('ignores the request from a device that declared no panel size', async () => {
+    const r = await pull(seedDeviceWithConfig(db), null, 4);
+    if (r.status !== 200) throw new Error('unreachable');
+    expect(r.landscape.bitsPerPixel).toBe(2);
+    expect(r.etag).toMatch(/^"\d+-config-both"$/);
+  });
+
+  it('ignores the request on a panel with no gray model, and leaves a natively 4-bit one alone', async () => {
+    const device = seedDeviceWithConfig(db);
+    const gdeh = await pull(device, GDEH, 4);
+    if (gdeh.status !== 200) throw new Error('unreachable');
+    expect(gdeh.landscape.bitsPerPixel).toBe(2);
+    expect(gdeh.etag).toMatch(/^"\d+-920x680-both"$/);
+
+    const e1003 = await pull(device, E1003, 4);
+    if (e1003.status !== 200) throw new Error('unreachable');
+    expect(e1003.landscape.bitsPerPixel).toBe(4);
+    expect(e1003.etag).toMatch(/^"\d+-1872x1404-both"$/);
+  });
+
+  it('answers 304 only to a validator issued for the same depth', async () => {
+    const device = seedDeviceWithConfig(db);
+    const fourBit = frameETag(device.lastModifiedMs, E1001, 'both', true);
+    const twoBit = frameETag(device.lastModifiedMs, E1001, 'both');
+
+    expect((await pull(device, E1001, 4, fourBit)).status).toBe(304);
+    expect((await pull(device, E1001, 4, twoBit)).status).toBe(200); // re-render at 4 bits
+    expect((await pull(device, E1001, null, fourBit)).status).toBe(200); // and back to 2 bits
+    expect((await pull(device, E1001, null, twoBit)).status).toBe(304);
   });
 });

@@ -328,7 +328,7 @@ describe('GET /api/device/:id/frames', () => {
     expect(res.headers.get('X-Frame-Landscape-BitsPerPixel')).toBe('2');
     expect(res.headers.get('X-Frame-Portrait-BitsPerPixel')).toBe('2');
     expect(res.headers.get('ETag')).toMatch(/^"\d+-800x480-both"$/);
-    expect(res.headers.get('Vary')).toBe('X-Panel');
+    expect(res.headers.get('Vary')).toBe('X-Panel, X-Panel-Depth');
   });
 
   it('declares 4 bits per pixel for the E1003 and sizes both halves to match', async () => {
@@ -342,6 +342,59 @@ describe('GET /api/device/:id/frames', () => {
     // Portrait is delivered rotated into the landscape raster: same size.
     expect(res.headers.get('X-Frame-Landscape-Bytes')).toBe(String((1872 / 2) * 1404));
     expect(res.headers.get('X-Frame-Portrait-Bytes')).toBe(String((1872 / 2) * 1404));
+  });
+
+  // Device-declared frame depth (#345).
+  it('serves 4-bit frames to a device that asks, with a depth-scoped ETag', async () => {
+    const id = seedDevice('DEPTH1');
+    const res = await app.request(`/api/device/${id}/frames`, {
+      headers: { 'X-Panel': '800x480', 'X-Panel-Depth': '4' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('X-Frame-Landscape-BitsPerPixel')).toBe('4');
+    expect(res.headers.get('X-Frame-Portrait-BitsPerPixel')).toBe('4');
+    expect(res.headers.get('X-Frame-Landscape-Bytes')).toBe('192000');
+    expect(res.headers.get('X-Frame-Portrait-Bytes')).toBe('192000');
+    expect(res.headers.get('ETag')).toMatch(/^"\d+-800x480-both-4bpp"$/);
+    expect(res.headers.get('Vary')).toBe('X-Panel, X-Panel-Depth');
+    expect((await res.arrayBuffer()).byteLength).toBe(384000);
+
+    // Without the header the same device still gets the 2-bit frames.
+    const plain = await app.request(`/api/device/${id}/frames`, {
+      headers: { 'X-Panel': '800x480' },
+    });
+    expect(plain.headers.get('X-Frame-Landscape-Bytes')).toBe('96000');
+    expect(plain.headers.get('ETag')).toMatch(/^"\d+-800x480-both"$/);
+  });
+
+  it('serves a single 4-bit orientation from /frame too', async () => {
+    const id = seedDevice('DEPTH2');
+    const res = await app.request(`/api/device/${id}/frame?orientation=landscape`, {
+      headers: { 'X-Panel': '800x480', 'X-Panel-Depth': '4' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('X-Frame-BitsPerPixel')).toBe('4');
+    expect(res.headers.get('Content-Length')).toBe('192000');
+  });
+
+  it('422s an unsupported depth and logs it server-side', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const id = seedDevice('DEPTH3');
+      const res = await app.request(`/api/device/${id}/frames`, {
+        headers: { 'X-Panel': '800x480', 'X-Panel-Depth': '3' },
+      });
+      expect(res.status).toBe(422);
+      expect(await res.json()).toEqual({
+        error: 'unsupported_depth',
+        depth: '3',
+        supported: ['2', '4'],
+      });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('"3"'));
+      expect(warn).not.toHaveBeenCalledWith(expect.stringContaining(id));
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('304s a matching If-None-Match, but not one issued for another panel size', async () => {
@@ -377,7 +430,7 @@ describe('GET /api/device/:id/frames', () => {
       expect(res.headers.get('X-Frame-Height')).toBe('480');
       expect(res.headers.get('X-Frame-BitsPerPixel')).toBe('2');
       expect(res.headers.get('Content-Length')).toBe('96000');
-      expect(res.headers.get('Vary')).toBe('X-Panel');
+      expect(res.headers.get('Vary')).toBe('X-Panel, X-Panel-Depth');
       const etag = res.headers.get('ETag') ?? '';
       expect(etag).toMatch(/^"\d+-800x480-landscape"$/);
 
