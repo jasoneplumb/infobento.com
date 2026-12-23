@@ -67,7 +67,10 @@
 #define IB_SHADE_REFRESH 1
 // Bench calibration (#324): draw vertical bars, then sleep. 1 = four bars, white |
 // light gray | dark gray | black, through the normal drawFrame path. 2 = sixteen bars,
-// one per level of the 4-bit table GRAY16_FRAMES (#341). Enable it without editing
+// one per level of the 4-bit table GRAY16_FRAMES (#341). 3 = the four bars of mode 1,
+// then, after two minutes to photograph them, a white frame through the same
+// flash-free clear, which shows the residue of the reverse (UNSHADE_STEP_FRAMES) passes.
+// 4 = dark gray calibration: five single-pulse lengths side by side. Enable it without editing
 // the source:
 //   arduino-cli compile ... --build-property "compiler.cpp.extra_flags=-DIB_TEST_BARS=2"
 #ifndef IB_TEST_BARS
@@ -166,24 +169,6 @@ static_assert(sizeof(LUT_VCOM_GRAY) == GRAY_LUT_LEN && sizeof(LUT_KW_GRAY) == GR
               sizeof(LUT_WK_GRAY) == GRAY_LUT_LEN && sizeof(LUT_KK_GRAY) == GRAY_LUT_LEN,
               "gray LUTs must share one length");
 static_assert(sizeof(LUT_WW_GRAY) % 6 == 0, "gray LUT must be whole 6-byte states");
-// Frames of black drive in each darken pass: light gray, then dark gray, then
-// black. A pixel's shade is the sum of the steps it gets (light gray 1, dark gray
-// 1+2, black 1+2+3): totals 1 / 3 / 20 frames. Tuned on the E1001 with
-// IB_TEST_BARS (#324): the response is steep, so 8 frames is already near black.
-static constexpr uint8_t SHADE_STEP_FRAMES[] = { 1, 2, 17 };
-// A zero-frame darken state is all-zero phase times with a drive select: the
-// controller's behaviour there is undefined, so reject it at compile time. The
-// entry count must match the shades above white (light gray, dark gray, black).
-static_assert(sizeof(SHADE_STEP_FRAMES) == 3, "one darken step per shade above white");
-static_assert(SHADE_STEP_FRAMES[0] > 0 && SHADE_STEP_FRAMES[1] > 0 && SHADE_STEP_FRAMES[2] > 0,
-              "every darken step needs at least one frame");
-// Frames of white drive in each reverse pass, same order. Not a copy of the
-// darken steps: the short ones left both grays visible on the E1001, so they are
-// longer. Totals 6 / 14 / 31 frames.
-static constexpr uint8_t UNSHADE_STEP_FRAMES[] = { 6, 8, 17 };
-static_assert(sizeof(UNSHADE_STEP_FRAMES) == 3, "one reverse step per shade above white");
-static_assert(UNSHADE_STEP_FRAMES[0] > 0 && UNSHADE_STEP_FRAMES[1] > 0 && UNSHADE_STEP_FRAMES[2] > 0,
-              "every reverse step needs at least one frame");
 // Sixteen gray levels (4 bits), 0 = white ... 15 = darkest: the total frames of black
 // drive a pixel gets after a white clear. Measured on the E1001 from a photo of the
 // bars IB_TEST_BARS=2 draws, each bar located by its own edges (the camera angle makes
@@ -193,14 +178,42 @@ static_assert(UNSHADE_STEP_FRAMES[0] > 0 && UNSHADE_STEP_FRAMES[1] > 0 && UNSHAD
 // 10, 6) and the tail keeps darkening slowly, 1-1.5 units a frame out to 20. Whole
 // frames are the finest step the waveform has, so the steep start cannot be subdivided
 // and the tail steps by only 3-5 units. Levels 0-12 take every whole frame; 14, 17 and
-// 20 sample the tail (20 is today's black). Used only by IB_TEST_BARS=2 so far: the
-// renderer is 2-bit.
+// 20 sample the tail (20 is black). The 2-bit renderer's three tones are levels 2, 8 and
+// 15 of this table (SHADE_STEP_FRAMES); IB_TEST_BARS=2 draws all sixteen.
 static constexpr uint8_t GRAY16_FRAMES[16] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 17, 20 };
 constexpr bool grayFramesAscend(const uint8_t* t, int n) {
   return n < 2 || (t[0] < t[1] && grayFramesAscend(t + 1, n - 1));
 }
 static_assert(GRAY16_FRAMES[0] == 0 && grayFramesAscend(GRAY16_FRAMES, 16),
               "each gray level needs more drive than the one before");
+// Frames of black drive in each darken pass: light gray, then dark gray, then
+// black. A pixel's shade is the sum of the steps it gets, so the totals are 2 / 5 / 20.
+// Calibrated on the E1001 with IB_TEST_BARS=4, as photo brightness shares of the white
+// to black range: light gray 2 frames, 45% (target 40%, level 2 of GRAY16_FRAMES);
+// dark gray a 3-frame pulse after that, 76% in the calibration and 84% on the finished
+// bars (target 81%, level 8; a 4-frame pulse gave 87%, the old 6-frame one 92%); black
+// 15 more frames, 20 in all. The dark gray pulse is
+// not level 8's frame count: one pulse drives the panel harder than the same frames
+// split into single-frame passes, which is how the table was measured.
+static constexpr uint8_t SHADE_STEP_FRAMES[] = { 2, 3, 15 };
+// A zero-frame darken state is all-zero phase times with a drive select: the
+// controller's behaviour there is undefined, so reject it at compile time. The
+// entry count must match the shades above white (light gray, dark gray, black).
+static_assert(sizeof(SHADE_STEP_FRAMES) == 3, "one darken step per shade above white");
+static_assert(SHADE_STEP_FRAMES[0] > 0 && SHADE_STEP_FRAMES[1] > 0 && SHADE_STEP_FRAMES[2] > 0,
+              "every darken step needs at least one frame");
+// Frames of white drive in each reverse pass, same order. Not a copy of the
+// darken steps: short ones left the grays visible on the E1001, so they are longer.
+// Totals 7 / 20 / 31 frames. Checked with IB_TEST_BARS=3, which draws the tones and then
+// clears to white (photo brightness as a ratio to the bezel): no bar-shaped ghost; the
+// regions that held black and dark gray come back about 4% lighter than untouched white
+// (a slight overdrive, steady over 10 minutes), light gray within 1%, and the whole
+// panel is about 4% below its earlier white. Trim the dark and black steps first if
+// the lighter ghost ever shows.
+static constexpr uint8_t UNSHADE_STEP_FRAMES[] = { 7, 13, 11 };
+static_assert(sizeof(UNSHADE_STEP_FRAMES) == 3, "one reverse step per shade above white");
+static_assert(UNSHADE_STEP_FRAMES[0] > 0 && UNSHADE_STEP_FRAMES[1] > 0 && UNSHADE_STEP_FRAMES[2] > 0,
+              "every reverse step needs at least one frame");
 
 // Returns false if the panel was still BUSY at the timeout.
 bool checkBusy(uint16_t timeoutMs = 10000) {
@@ -457,14 +470,11 @@ bool drawFrame(bool forceFlash = false) {
   return ok;
 }
 
-#if IB_TEST_BARS == 2
-// Sixteen vertical bars, one per 4-bit level (0 = white), 50 px each at 800 px. Each
-// pass darkens the bars at or beyond its level for the difference of their
-// GRAY16_FRAMES totals, shade by shade as refreshByShade does, so the bars show what
-// each level looks like. Bypasses drawFrame: the renderer is 2-bit, and no copy of the
-// frame is recorded.
-#define IB_BAR_LEVELS 16
-static void uploadBarMask(int fromBar) {
+#if IB_TEST_BARS == 2 || IB_TEST_BARS == 4
+// Upload a frame that darkens bars first..last of nBars equal columns: both planes
+// black there and white elsewhere, as uploadFrame sends a mask. Pixels outside the
+// bars hold, so each pass can drive any bars on their own.
+static void uploadBarMask(int first, int last, int nBars) {
   const uint16_t bytesPerRow = EPD_W / 8;
   for (uint8_t plane = 0; plane < 2; plane++) {
     writeCommand(plane == 0 ? 0x10 : 0x13);
@@ -472,24 +482,60 @@ static void uploadBarMask(int fromBar) {
     for (uint16_t row = 0; row < EPD_H; row++)
       for (uint16_t c8 = 0; c8 < bytesPerRow; c8++) {
         uint8_t out = 0;
-        for (uint8_t b = 0; b < 8; b++)
-          if ((c8 * 8 + b) * IB_BAR_LEVELS / EPD_W >= fromBar) out |= (0x80 >> b);
+        for (uint8_t b = 0; b < 8; b++) {
+          const int bar = (c8 * 8 + b) * nBars / EPD_W;
+          if (bar >= first && bar <= last) out |= (0x80 >> b);
+        }
         hspi.transfer(out);
       }
     digitalWrite(EPD_CS_PIN, HIGH); hspi.endTransaction();
   }
 }
+#endif
+#if IB_TEST_BARS == 2
+// Sixteen vertical bars, one per 4-bit level (0 = white), 50 px each at 800 px. Each
+// pass darkens the bars at or beyond its level for the difference of their
+// GRAY16_FRAMES totals, in single-frame steps, so the bars show what each level looks
+// like. Bypasses drawFrame: the renderer is 2-bit, and no copy of the frame is
+// recorded. One long pulse drives the panel harder than the same frames split into
+// passes, so these levels do not transfer to production's longer passes (mode 4).
+#define IB_BAR_LEVELS 16
 void drawTestBars() {
   initGrayMode();
   bool ok = flashClear();
   for (int level = 1; ok && level < IB_BAR_LEVELS; level++) {
     ok = loadStepLUTs(LUT_DRIVE_BLACK, GRAY16_FRAMES[level] - GRAY16_FRAMES[level - 1]);
-    if (ok) { uploadBarMask(level); ok = refreshDisplay(); }
+    if (ok) { uploadBarMask(level, IB_BAR_LEVELS - 1, IB_BAR_LEVELS); ok = refreshDisplay(); }
     Serial.printf("[IB] level %d (%u frames total) %s\n", level, (unsigned)GRAY16_FRAMES[level], ok ? "ok" : "BUSY timeout");
   }
   sleepDisplay();
   g_shownKnown = false;  // the panel no longer shows the saved frame
   Serial.println(ok ? "[IB] test bars: 16 levels" : "[IB] WARN: test bars draw incomplete");
+}
+#elif IB_TEST_BARS == 4
+// Calibrates dark gray's pulse. Eight bars: white | light gray | five dark-gray
+// candidates | black. Every non-white bar gets light gray's pass; bars 2-6 then each
+// get ONE pulse of their own length, the way production draws dark gray; black gets
+// production's second and third passes. The photo shows which candidate lands on the
+// brightness dark gray should have.
+void drawTestBars() {
+  static const uint8_t pulse[] = { 2, 3, 4, 5, 6 };  // bars 2..6: totals 4..8 frames
+  const int nBars = 8;
+  auto pass = [&](int first, int last, uint8_t frames) {
+    if (!loadStepLUTs(LUT_DRIVE_BLACK, frames)) return false;
+    uploadBarMask(first, last, nBars);
+    return refreshDisplay();
+  };
+  initGrayMode();
+  bool ok = flashClear() && pass(1, 7, SHADE_STEP_FRAMES[0]);
+  for (int i = 0; ok && i < 5; i++) {
+    ok = pass(2 + i, 2 + i, pulse[i]);
+    Serial.printf("[IB] bar %d: pulse of %u frames after the first pass %s\n", 2 + i, (unsigned)pulse[i], ok ? "ok" : "BUSY timeout");
+  }
+  ok = ok && pass(7, 7, SHADE_STEP_FRAMES[1]) && pass(7, 7, SHADE_STEP_FRAMES[2]);
+  sleepDisplay();
+  g_shownKnown = false;  // the panel no longer shows the saved frame
+  Serial.println(ok ? "[IB] test bars: white | light | dark candidates 4-8 frames | black" : "[IB] WARN: test bars draw incomplete");
 }
 #elif IB_TEST_BARS
 // Four vertical bars in native levels (0 = white ... 3 = black): equal at 800 px;
@@ -502,6 +548,13 @@ void drawTestBars() {
       g_fb[row * bpr + col] = (uint8_t)((col * 4 / bpr) * 0x55);
   if (drawFrame()) Serial.println("[IB] test bars: white | light gray | dark gray | black");
   else Serial.println("[IB] WARN: test bars draw incomplete");
+#if IB_TEST_BARS == 3
+  Serial.println("[IB] photograph the bars now; clearing to white in 120 s");
+  delay(120000);
+  memset(g_fb, 0, IB_FRAME_LEN);  // an all-white frame
+  if (drawFrame()) Serial.println("[IB] cleared to white: what remains is the reverse passes' error");
+  else Serial.println("[IB] WARN: clear to white incomplete");
+#endif
 }
 #endif
 
