@@ -51,24 +51,29 @@
 #define EPD_W 800
 #define EPD_H 480
 #define IB_FRAME_LEN (EPD_W * EPD_H / 4)  // 96000
-// Shade-progressive refresh: one clear, then one short darken pass per shade.
-// Pass 1 plays the stock gray waveform on a blank frame: the only full refresh
-// (~4.5 s, the one flash). Passes 2-4 only push pixels toward black: pass 2 every
-// pixel of light gray or darker, pass 3 dark gray or darker, pass 4 black, each for
-// SHADE_STEP_FRAMES frames. A pixel only darkens, and the darkest shade lands last.
-// Each pass starts as soon as the previous one finishes. IB_SHADE_REFRESH 0 =
-// original single pass.
-// Instead of pass 1, the image already on the panel can be taken back to white by
-// running the darken passes in reverse with white drive (no flash). Periodic
-// (timer) refreshes always clear that way. The stock clear, with its flash, runs
-// only when the panel's content is unknown (any reset, a failed draw, no saved
-// copy) and when the user forces a refresh (green held 5 s), which is how to
-// remove accumulated ghosting.
+// Frame sequence (#352). A draw is seven refreshes (five after a flash clear):
+//   1. take the old image back to white, without a flash: three passes of white drive on its
+//      pixels, nested by shade, last shade first (UNSHADE_STEP_FRAMES);
+//   2. clear every pixel to white (CLEAR_FRAMES);
+//   3. drive every non-white pixel of the new image to black (BLACK_FRAMES);
+//   4. pull the grays back toward white: dark and light gray by IB_RET1 frames of white drive,
+//      then light gray alone by IB_RET2 more. Black is not pulled back.
+// The grays so come back from black, not up from white, which separates dark gray from black
+// and leaves no trace of the old image (bench: bars drawn over bars, spread of each new tone
+// across the old ones within 9 units of 157, the same as the previous pass-by-pass darken).
+// The stock clear, with its flash, replaces step 1 only when the panel's content is unknown
+// (any reset, a failed draw, no saved copy) and when the user forces a refresh (green held
+// 5 s), which is how to remove accumulated ghosting. IB_SHADE_REFRESH 0 = original single pass.
 #define IB_SHADE_REFRESH 1
-// Bench calibration (#324): draw four vertical bars, white | light gray |
-// dark gray | black, through the normal drawFrame path, then sleep. Enable it
-// without editing the source:
+// Bench (#324, #352): enable one without editing the source, then photograph the panel in
+// portrait with the bezel in frame:
 //   arduino-cli compile ... --build-property "compiler.cpp.extra_flags=-DIB_TEST_BARS=1"
+// 1 = four vertical bars, white | light gray | dark gray | black, through the normal drawFrame path.
+// 12 = retreat calibration: the four bars in four strips, each pulled back by its own pair of white
+//      drives (see sets in drawTestBars), to pick IB_RET1 and IB_RET2.
+// 13 = the bars, two minutes for a photo, then four horizontal bands drawn over them: each new tone
+//      over each old one, which is the ghosting of the sequence.
+// IB_RET1 / IB_RET2 override the frames of the two pull-back passes.
 #ifndef IB_TEST_BARS
 #define IB_TEST_BARS 0
 #endif
@@ -165,20 +170,10 @@ static_assert(sizeof(LUT_VCOM_GRAY) == GRAY_LUT_LEN && sizeof(LUT_KW_GRAY) == GR
               sizeof(LUT_WK_GRAY) == GRAY_LUT_LEN && sizeof(LUT_KK_GRAY) == GRAY_LUT_LEN,
               "gray LUTs must share one length");
 static_assert(sizeof(LUT_WW_GRAY) % 6 == 0, "gray LUT must be whole 6-byte states");
-// Frames of black drive in each darken pass: light gray, then dark gray, then
-// black. A pixel's shade is the sum of the steps it gets (light gray 1, dark gray
-// 1+2, black 1+2+3): totals 1 / 3 / 20 frames. Tuned on the E1001 with
-// IB_TEST_BARS (#324): the response is steep, so 8 frames is already near black.
-static constexpr uint8_t SHADE_STEP_FRAMES[] = { 1, 2, 17 };
-// A zero-frame darken state is all-zero phase times with a drive select: the
-// controller's behaviour there is undefined, so reject it at compile time. The
-// entry count must match the shades above white (light gray, dark gray, black).
-static_assert(sizeof(SHADE_STEP_FRAMES) == 3, "one darken step per shade above white");
-static_assert(SHADE_STEP_FRAMES[0] > 0 && SHADE_STEP_FRAMES[1] > 0 && SHADE_STEP_FRAMES[2] > 0,
-              "every darken step needs at least one frame");
-// Frames of white drive in each reverse pass, same order. Not a copy of the
-// darken steps: the short ones left both grays visible on the E1001, so they are
-// longer. Totals 6 / 14 / 31 frames.
+// Frames of white drive in each reverse pass: light gray, then dark gray, then black. A pixel's
+// reverse is the sum of the steps it gets (light gray 1, dark gray 1+2, black 1+2+3), so the
+// totals are 6 / 14 / 31 frames. Longer than a darken of the same shade would need: the short
+// ones left both grays visible on the E1001.
 static constexpr uint8_t UNSHADE_STEP_FRAMES[] = { 6, 8, 17 };
 static_assert(sizeof(UNSHADE_STEP_FRAMES) == 3, "one reverse step per shade above white");
 static_assert(UNSHADE_STEP_FRAMES[0] > 0 && UNSHADE_STEP_FRAMES[1] > 0 && UNSHADE_STEP_FRAMES[2] > 0,
@@ -275,14 +270,49 @@ bool loadStepLUTs(uint8_t select, uint8_t frames) {
 // What uploadFrame sends for each pixel, given its renderer level.
 #define UPLOAD_LEVELS 0xFF  // its own level: the single-pass refresh
 // Any other value is a mask threshold: a pixel at that level or darker goes to
-// the KK slot (GRAY_BLACK), the rest to WW (GRAY_WHITE). A threshold above
-// GRAY_BLACK gives a blank frame.
+// the KK slot (GRAY_BLACK), the rest to WW (GRAY_WHITE) (see uploadRange). A threshold
+// above GRAY_BLACK gives a blank frame.
 #define UPLOAD_BLANK (GRAY_BLACK + 1)
+// A mask upload: a pixel goes to the KK slot (both planes set: it is driven) when lo <= level <= hi,
+// and only in rows [row0, row1); every other pixel to WW (held). fb and `saved` as in uploadFrame.
+bool uploadRange(const uint8_t* fb, uint8_t lo, uint8_t hi, File* saved = nullptr, uint16_t row0 = 0, uint16_t row1 = EPD_H) {
+  const uint32_t bpr = EPD_W / 4;
+  uint8_t rowBuf[EPD_W / 4];
+  for (uint8_t plane = 0; plane < 2; plane++) {
+    if (saved && !saved->seek(0)) return false;
+    writeCommand(plane == 0 ? 0x10 : 0x13);
+    hspi.beginTransaction(spiSet); digitalWrite(EPD_CS_PIN, LOW);
+    for (uint16_t row = 0; row < EPD_H; row++) {
+      const uint8_t* rp;
+      if (saved) {
+        if (saved->read(rowBuf, bpr) != bpr) { digitalWrite(EPD_CS_PIN, HIGH); hspi.endTransaction(); return false; }
+        for (uint32_t i = 0; i < bpr; i++) rowBuf[i] = ~rowBuf[i];
+        rp = rowBuf;
+      } else {
+        rp = fb + uint32_t(row) * bpr;
+      }
+      const bool inRows = row >= row0 && row < row1;
+      for (uint16_t c8 = 0; c8 < EPD_W/8; c8++) {
+        uint8_t out = 0;
+        for (uint8_t b = 0; b < 8; b++) {
+          uint16_t px = c8*8 + b;
+          uint8_t sh = (3 - (px & 3)) * 2;
+          uint8_t gray = 3 - ((rp[px/4] >> sh) & 0x03);
+          if (inRows && gray >= lo && gray <= hi) out |= (0x80 >> b);  // both planes set: the KK slot
+        }
+        hspi.transfer(out);
+      }
+    }
+    digitalWrite(EPD_CS_PIN, HIGH); hspi.endTransaction();
+  }
+  return true;
+}
 // fb is the panel canvas, already NOT-ed by drawFrame. With `saved` (a frame file
 // in renderer levels) the rows are streamed from it, NOT-ed here, and fb is unused:
 // the whole frame never has to fit in RAM next to g_fb. Returns false if `saved`
 // cannot be rewound or a row of it cannot be read (the upload is abandoned).
 bool uploadFrame(const uint8_t* fb, uint8_t threshold, File* saved = nullptr) {
+  if (threshold != UPLOAD_LEVELS) return uploadRange(fb, threshold, GRAY_BLACK, saved);
   const uint32_t bpr = EPD_W / 4;
   uint8_t rowBuf[EPD_W / 4];
   for (uint8_t plane = 0; plane < 2; plane++) {
@@ -307,7 +337,6 @@ bool uploadFrame(const uint8_t* fb, uint8_t threshold, File* saved = nullptr) {
           uint16_t px = c8*8 + b;
           uint8_t sh = (3 - (px & 3)) * 2;
           uint8_t gray = 3 - ((rp[px/4] >> sh) & 0x03);  // undoes drawFrame's NOT: the renderer's level
-          if (threshold != UPLOAD_LEVELS) gray = (gray >= threshold) ? GRAY_BLACK : GRAY_WHITE;
           uint8_t want = (plane == 0) ? (gray & 0x01) : (gray & 0x02);
           if (want) out |= (0x80 >> b);
         }
@@ -323,12 +352,11 @@ bool refreshDisplay() { writeCommand(0x12); delay(100); return checkBusy(); }
 void sleepDisplay() { checkBusy(); writeCommand(0x02); checkBusy(); writeCommand(0x07); writeData(0xA5); }
 
 #if IB_SHADE_REFRESH
-// One drive pass on the pixels of the frame (fb, or `saved` streamed from flash)
-// at `shade` or darker.
-bool shadeStep(const uint8_t* fb, int shade, uint8_t select, File* saved = nullptr) {
-  const uint8_t* frames = select == LUT_DRIVE_WHITE ? UNSHADE_STEP_FRAMES : SHADE_STEP_FRAMES;
-  if (!loadStepLUTs(select, frames[shade - GRAY_WHITE - 1])) return false;
-  if (!uploadFrame(fb, (uint8_t)shade, saved)) return false;
+// One reverse pass: white drive on the pixels of the saved frame (streamed from flash) at
+// `shade` or darker, for that shade's UNSHADE_STEP_FRAMES.
+bool unshadeStep(File& saved, int shade) {
+  if (!loadStepLUTs(LUT_DRIVE_WHITE, UNSHADE_STEP_FRAMES[shade - GRAY_WHITE - 1])) return false;
+  if (!uploadFrame(nullptr, (uint8_t)shade, &saved)) return false;
   return refreshDisplay();
 }
 // The stock waveform on a blank frame: the full clear, with its flash.
@@ -337,11 +365,11 @@ bool flashClear() {
   if (!uploadFrame(g_fb, UPLOAD_BLANK)) return false;
   return refreshDisplay();
 }
-// Undo the darken passes on the frame now on the panel (the saved copy, streamed
-// from flash), last step first.
+// Undo the frame now on the panel (the saved copy, streamed from flash): white drive on its
+// pixels, last shade first.
 bool unshade(File& shown) {
   for (int shade = GRAY_BLACK; shade > GRAY_WHITE; shade--) {
-    if (!shadeStep(nullptr, shade, LUT_DRIVE_WHITE, &shown)) {
+    if (!unshadeStep(shown, shade)) {
       Serial.printf("[IB] WARN: unshade %d failed (BUSY timeout or unreadable saved frame)\n", shade);
       return false;
     }
@@ -349,23 +377,40 @@ bool unshade(File& shown) {
   }
   return true;
 }
-// Clear (unshade `shown`, or flash when it is null), then darken light gray or
-// darker, dark gray or darker, then black. Stops at the first BUSY timeout:
-// never reload LUTs or re-trigger 0x12 on a busy panel.
-bool refreshByShade(File* shown) {
+// The frame sequence (see the header). Frames of drive in the clear to white and in the black pass;
+// IB_RET1 and IB_RET2 are the two pull-back passes. 2 + 2 was picked on the E1001 by eye from
+// four candidate pairs (IB_TEST_BARS=12): light gray lands about .33 of the way from white to
+// black and dark gray about .73, against .39 and .70 for the earlier pass-by-pass darken.
+static constexpr uint8_t CLEAR_FRAMES = 15;
+static constexpr uint8_t BLACK_FRAMES = 15;
+#ifndef IB_RET1
+#define IB_RET1 2
+#endif
+#ifndef IB_RET2
+#define IB_RET2 2
+#endif
+static_assert(IB_RET1 > 0 && IB_RET2 > 0, "every pull-back pass needs at least one frame");
+// One drive pass of `select` on the pixels with lo <= level <= hi, in rows [row0, row1) of the
+// frame (fb, or `saved` streamed from flash).
+bool rangePass(const uint8_t* fb, uint8_t select, uint8_t frames, uint8_t lo, uint8_t hi, File* saved = nullptr,
+               uint16_t row0 = 0, uint16_t row1 = EPD_H) {
+  return loadStepLUTs(select, frames) && uploadRange(fb, lo, hi, saved, row0, row1) && refreshDisplay();
+}
+// Clear (unshade `shown`, or flash when it is null), then clear every pixel to white, drive the new
+// image's non-white pixels to black and pull the grays back. Stops at the first BUSY timeout: never
+// reload LUTs or re-trigger 0x12 on a busy panel.
+bool refreshBySequence(File* shown) {
   if (!(shown ? unshade(*shown) : flashClear())) {
-    Serial.println("[IB] WARN: clear BUSY timeout -> abort shade refresh");
+    Serial.println("[IB] WARN: clear BUSY timeout -> abort refresh");
     return false;
   }
   Serial.printf("[IB] cleared (%s)\n", shown ? "no flash" : "flash");
-  for (int shade = GRAY_WHITE + 1; shade <= GRAY_BLACK; shade++) {
-    if (!shadeStep(g_fb, shade, LUT_DRIVE_BLACK)) {
-      Serial.printf("[IB] WARN: shade %d BUSY timeout -> abort shade refresh\n", shade);
-      return false;
-    }
-    Serial.printf("[IB] shade %d/%d\n", shade, GRAY_BLACK);
-  }
-  return true;
+  const bool ok = rangePass(g_fb, LUT_DRIVE_WHITE, CLEAR_FRAMES, GRAY_WHITE, GRAY_BLACK) &&
+                  rangePass(g_fb, LUT_DRIVE_BLACK, BLACK_FRAMES, GRAY_WHITE + 1, GRAY_BLACK) &&
+                  rangePass(g_fb, LUT_DRIVE_WHITE, IB_RET1, GRAY_WHITE + 1, GRAY_BLACK - 1) &&
+                  rangePass(g_fb, LUT_DRIVE_WHITE, IB_RET2, GRAY_WHITE + 1, GRAY_WHITE + 1);
+  if (!ok) Serial.println("[IB] WARN: sequence BUSY timeout");
+  return ok;
 }
 // The saved copy of the frame on the panel, open for streaming, or an invalid File
 // if a flash is due (forceFlash, or the panel's content is unknown) or it cannot be
@@ -414,7 +459,7 @@ bool drawFrame(bool forceFlash = false) {
   File shown = openShown(forceFlash);
   const bool flashed = !shown;
   if (flashed) Serial.println(forceFlash ? "[IB] manual refresh -> flash clear" : "[IB] panel content unknown -> flash clear");
-  bool ok = refreshByShade(flashed ? nullptr : &shown);
+  bool ok = refreshBySequence(flashed ? nullptr : &shown);
   shown.close();
   LittleFS.remove(SHOWN_OLD);
 #else
@@ -440,17 +485,54 @@ bool drawFrame(bool forceFlash = false) {
 }
 
 #if IB_TEST_BARS
-// Four vertical bars in native levels (0 = white ... 3 = black): equal at 800 px;
-// at 920 px (230 bytes/row) they are 58/57/58/57 bytes wide. A native byte packs
-// four 2-bit pixels, so one level fills a byte as level * 0x55.
-void drawTestBars() {
+static void fillBars() {  // four vertical bars, native levels 0..3
   const uint32_t bpr = EPD_W / 4;
   for (uint32_t row = 0; row < EPD_H; row++)
-    for (uint32_t col = 0; col < bpr; col++)
-      g_fb[row * bpr + col] = (uint8_t)((col * 4 / bpr) * 0x55);
+    for (uint32_t col = 0; col < bpr; col++) g_fb[row * bpr + col] = (uint8_t)((col * 4 / bpr) * 0x55);
+}
+#if IB_TEST_BARS == 1
+void drawTestBars() {
+  fillBars();
   if (drawFrame()) Serial.println("[IB] test bars: white | light gray | dark gray | black");
   else Serial.println("[IB] WARN: test bars draw incomplete");
 }
+#elif IB_TEST_BARS == 12
+// Retreat calibration: bars white | light | dark | black in four strips (rows), each strip pulled back
+// by its own (first, second) white drive after one black pass on every gray.
+void drawTestBars() {
+  static const uint8_t sets[4][2] = { {2, 1}, {2, 2}, {2, 3}, {1, 2} };
+  fillBars();
+  for (uint32_t i = 0; i < IB_FRAME_LEN; i++) g_fb[i] = ~g_fb[i];
+  initGrayMode();
+  bool ok = flashClear() && rangePass(g_fb, LUT_DRIVE_WHITE, CLEAR_FRAMES, GRAY_WHITE, GRAY_BLACK) &&
+            rangePass(g_fb, LUT_DRIVE_BLACK, BLACK_FRAMES, GRAY_WHITE + 1, GRAY_BLACK);
+  for (int s = 0; ok && s < 4; s++) {
+    ok = rangePass(g_fb, LUT_DRIVE_WHITE, sets[s][0], GRAY_WHITE + 1, GRAY_BLACK - 1, nullptr, s * (EPD_H / 4), (s + 1) * (EPD_H / 4)) &&
+         rangePass(g_fb, LUT_DRIVE_WHITE, sets[s][1], GRAY_WHITE + 1, GRAY_WHITE + 1, nullptr, s * (EPD_H / 4), (s + 1) * (EPD_H / 4));
+    Serial.printf("[IB] strip %d: dark+light %u frames, light %u more %s\n", s + 1, sets[s][0], sets[s][1], ok ? "ok" : "BUSY");
+  }
+  sleepDisplay();
+  g_shownKnown = false;
+  Serial.println(ok ? "[IB] retreat strips drawn" : "[IB] WARN: retreat strips incomplete");
+}
+#elif IB_TEST_BARS == 13
+static void fillBands() {  // four horizontal bands, native levels 0..3
+  const uint32_t bpr = EPD_W / 4;
+  for (uint32_t row = 0; row < EPD_H; row++) memset(g_fb + row * bpr, (uint8_t)((row * 4 / EPD_H) * 0x55), bpr);
+}
+// End to end through drawFrame: the bars, two minutes for a photo, then the bands over them.
+void drawTestBars() {
+  fillBars();
+  bool ok = drawFrame();
+  Serial.println("[IB] photograph the bars now; drawing the bands over them in 120 s");
+  delay(120000);
+  fillBands();
+  ok = ok && drawFrame();
+  Serial.println(ok ? "[IB] bars and bands drawn" : "[IB] WARN: draw incomplete");
+}
+#else
+#error "IB_TEST_BARS: 1 = four bars, 12 = retreat strips, 13 = bars then bands"
+#endif
 #endif
 
 void epdBegin() {
