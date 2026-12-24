@@ -55,12 +55,11 @@
 //   1. take the old image back to white, without a flash: three passes of white drive on its
 //      pixels, nested by shade, last shade first (UNSHADE_STEP_FRAMES);
 //   2. clear every pixel to white (CLEAR_FRAMES);
-//   3. drive every non-white pixel of the new image to black (BLACK_FRAMES);
-//   4. pull the grays back toward white: dark and light gray by IB_RET1 frames of white drive,
-//      then light gray alone by IB_RET2 more. Black is not pulled back.
-// The grays so come back from black, not up from white, which separates dark gray from black
-// and leaves no trace of the old image (bench: bars drawn over bars, spread of each new tone
-// across the old ones within 9 units of 157, the same as the previous pass-by-pass darken).
+//   3. drive the dark gray and black pixels of the new image to black (BLACK_FRAMES);
+//   4. pull the dark gray back toward white (IB_RET1 frames of white drive); black is left alone;
+//   5. darken the light gray pixels from white, as the pass-by-pass render did (LIGHT_FRAMES).
+// Dark gray so comes back from black, which keeps it clearly apart from black; light gray stays
+// where it was and stays visible as small text. No refresh drives a pixel it does not need to.
 // The stock clear, with its flash, replaces step 1 only when the panel's content is unknown
 // (any reset, a failed draw, no saved copy) and when the user forces a refresh (green held
 // 5 s), which is how to remove accumulated ghosting. IB_SHADE_REFRESH 0 = original single pass.
@@ -69,11 +68,11 @@
 // portrait with the bezel in frame:
 //   arduino-cli compile ... --build-property "compiler.cpp.extra_flags=-DIB_TEST_BARS=1"
 // 1 = four vertical bars, white | light gray | dark gray | black, through the normal drawFrame path.
-// 12 = retreat calibration: the four bars in four strips, each pulled back by its own pair of white
-//      drives (see sets in drawTestBars), to pick IB_RET1 and IB_RET2.
+// 12 = light gray calibration: the four bars in four strips, the light gray darkened by 1 to 4
+//      frames from white, to pick LIGHT_FRAMES.
 // 13 = the bars, two minutes for a photo, then four horizontal bands drawn over them: each new tone
 //      over each old one, which is the ghosting of the sequence.
-// IB_RET1 / IB_RET2 override the frames of the two pull-back passes.
+// IB_RET1 overrides the dark gray's pull-back frames, IB_BLACK_FRAMES the black pass.
 #ifndef IB_TEST_BARS
 #define IB_TEST_BARS 0
 #endif
@@ -377,19 +376,21 @@ bool unshade(File& shown) {
   }
   return true;
 }
-// The frame sequence (see the header). Frames of drive in the clear to white and in the black pass;
-// IB_RET1 and IB_RET2 are the two pull-back passes. 2 + 2 was picked on the E1001 by eye from
-// four candidate pairs (IB_TEST_BARS=12): light gray lands about .33 of the way from white to
-// black and dark gray about .73, against .39 and .70 for the earlier pass-by-pass darken.
+// The frame sequence (see the header). Frames of drive in the clear to white and in the black
+// pass; IB_RET1 is the dark gray's pull-back (2 frames land it about .7 of the way from white to
+// black) and LIGHT_FRAMES the light gray's darken (IB_TEST_BARS=12 tries 1 to 4 side by side).
 static constexpr uint8_t CLEAR_FRAMES = 15;
-static constexpr uint8_t BLACK_FRAMES = 15;
+#ifndef IB_BLACK_FRAMES
+#define IB_BLACK_FRAMES 15
+#endif
+static constexpr uint8_t BLACK_FRAMES = IB_BLACK_FRAMES;
+// The pass-by-pass render darkened light gray by 1 frame. After the clear of every pixel to white the
+// same frame lands lighter (.70 of white against its .48), so 2 frames: .35, a little darker than it was.
+static constexpr uint8_t LIGHT_FRAMES = 2;
 #ifndef IB_RET1
 #define IB_RET1 2
 #endif
-#ifndef IB_RET2
-#define IB_RET2 2
-#endif
-static_assert(IB_RET1 > 0 && IB_RET2 > 0, "every pull-back pass needs at least one frame");
+static_assert(IB_RET1 > 0 && BLACK_FRAMES > 0, "every pass needs at least one frame");
 // One drive pass of `select` on the pixels with lo <= level <= hi, in rows [row0, row1) of the
 // frame (fb, or `saved` streamed from flash).
 bool rangePass(const uint8_t* fb, uint8_t select, uint8_t frames, uint8_t lo, uint8_t hi, File* saved = nullptr,
@@ -397,7 +398,7 @@ bool rangePass(const uint8_t* fb, uint8_t select, uint8_t frames, uint8_t lo, ui
   return loadStepLUTs(select, frames) && uploadRange(fb, lo, hi, saved, row0, row1) && refreshDisplay();
 }
 // Clear (unshade `shown`, or flash when it is null), then clear every pixel to white, drive the new
-// image's non-white pixels to black and pull the grays back. Stops at the first BUSY timeout: never
+// image's dark gray and black pixels to black, pull the dark gray back and darken the light gray. Stops at the first BUSY timeout: never
 // reload LUTs or re-trigger 0x12 on a busy panel.
 bool refreshBySequence(File* shown) {
   if (!(shown ? unshade(*shown) : flashClear())) {
@@ -406,9 +407,9 @@ bool refreshBySequence(File* shown) {
   }
   Serial.printf("[IB] cleared (%s)\n", shown ? "no flash" : "flash");
   const bool ok = rangePass(g_fb, LUT_DRIVE_WHITE, CLEAR_FRAMES, GRAY_WHITE, GRAY_BLACK) &&
-                  rangePass(g_fb, LUT_DRIVE_BLACK, BLACK_FRAMES, GRAY_WHITE + 1, GRAY_BLACK) &&
-                  rangePass(g_fb, LUT_DRIVE_WHITE, IB_RET1, GRAY_WHITE + 1, GRAY_BLACK - 1) &&
-                  rangePass(g_fb, LUT_DRIVE_WHITE, IB_RET2, GRAY_WHITE + 1, GRAY_WHITE + 1);
+                  rangePass(g_fb, LUT_DRIVE_BLACK, BLACK_FRAMES, GRAY_WHITE + 2, GRAY_BLACK) &&
+                  rangePass(g_fb, LUT_DRIVE_WHITE, IB_RET1, GRAY_WHITE + 2, GRAY_BLACK - 1) &&
+                  rangePass(g_fb, LUT_DRIVE_BLACK, LIGHT_FRAMES, GRAY_WHITE + 1, GRAY_WHITE + 1);
   if (!ok) Serial.println("[IB] WARN: sequence BUSY timeout");
   return ok;
 }
@@ -497,23 +498,23 @@ void drawTestBars() {
   else Serial.println("[IB] WARN: test bars draw incomplete");
 }
 #elif IB_TEST_BARS == 12
-// Retreat calibration: bars white | light | dark | black in four strips (rows), each strip pulled back
-// by its own (first, second) white drive after one black pass on every gray.
+// Light gray calibration: the four bars in four strips, the light gray of each darkened by 1, 2, 3
+// and 4 frames from white (LIGHT_FRAMES), the dark gray pulled back by IB_RET1 as in production.
 void drawTestBars() {
-  static const uint8_t sets[4][2] = { {2, 1}, {2, 2}, {2, 3}, {1, 2} };
   fillBars();
   for (uint32_t i = 0; i < IB_FRAME_LEN; i++) g_fb[i] = ~g_fb[i];
   initGrayMode();
   bool ok = flashClear() && rangePass(g_fb, LUT_DRIVE_WHITE, CLEAR_FRAMES, GRAY_WHITE, GRAY_BLACK) &&
-            rangePass(g_fb, LUT_DRIVE_BLACK, BLACK_FRAMES, GRAY_WHITE + 1, GRAY_BLACK);
+            rangePass(g_fb, LUT_DRIVE_BLACK, BLACK_FRAMES, GRAY_WHITE + 2, GRAY_BLACK) &&
+            rangePass(g_fb, LUT_DRIVE_WHITE, IB_RET1, GRAY_WHITE + 2, GRAY_BLACK - 1);
+  const uint16_t strip = EPD_H / 4;
   for (int s = 0; ok && s < 4; s++) {
-    ok = rangePass(g_fb, LUT_DRIVE_WHITE, sets[s][0], GRAY_WHITE + 1, GRAY_BLACK - 1, nullptr, s * (EPD_H / 4), (s + 1) * (EPD_H / 4)) &&
-         rangePass(g_fb, LUT_DRIVE_WHITE, sets[s][1], GRAY_WHITE + 1, GRAY_WHITE + 1, nullptr, s * (EPD_H / 4), (s + 1) * (EPD_H / 4));
-    Serial.printf("[IB] strip %d: dark+light %u frames, light %u more %s\n", s + 1, sets[s][0], sets[s][1], ok ? "ok" : "BUSY");
+    ok = rangePass(g_fb, LUT_DRIVE_BLACK, s + 1, GRAY_WHITE + 1, GRAY_WHITE + 1, nullptr, s * strip, (s + 1) * strip);
+    Serial.printf("[IB] strip %d: light gray darkened %d frames %s\n", s + 1, s + 1, ok ? "ok" : "BUSY");
   }
   sleepDisplay();
   g_shownKnown = false;
-  Serial.println(ok ? "[IB] retreat strips drawn" : "[IB] WARN: retreat strips incomplete");
+  Serial.println(ok ? "[IB] light gray strips drawn" : "[IB] WARN: light gray strips incomplete");
 }
 #elif IB_TEST_BARS == 13
 static void fillBands() {  // four horizontal bands, native levels 0..3
@@ -531,7 +532,7 @@ void drawTestBars() {
   Serial.println(ok ? "[IB] bars and bands drawn" : "[IB] WARN: draw incomplete");
 }
 #else
-#error "IB_TEST_BARS: 1 = four bars, 12 = retreat strips, 13 = bars then bands"
+#error "IB_TEST_BARS: 1 = four bars, 12 = light gray strips, 13 = bars then bands"
 #endif
 #endif
 
