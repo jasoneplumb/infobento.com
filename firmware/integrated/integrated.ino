@@ -74,7 +74,7 @@
 //      frames from white, to pick LIGHT_FRAMES.
 // 13 = the bars, two minutes for a photo, then four horizontal bands drawn over them: each new tone
 //      over each old one, which is the ghosting of the sequence.
-// IB_RET1 overrides the dark gray's pull-back frames, IB_BLACK_FRAMES the black pass.
+// Overrides: IB_CLEAR_FRAMES, IB_BLACK_FRAMES, IB_RET1 (dark gray pull-back), IB_BLACK_EXTRA, IB_LIGHT_FRAMES.
 #ifndef IB_TEST_BARS
 #define IB_TEST_BARS 0
 #endif
@@ -399,11 +399,15 @@ static constexpr uint8_t BLACK_FRAMES = IB_BLACK_FRAMES;
 static constexpr uint8_t BLACK_EXTRA_FRAMES = IB_BLACK_EXTRA;
 // The pass-by-pass render darkened light gray by 1 frame. After the clear of every pixel to white the
 // same frame lands lighter (.70 of white against its .48), so 2 frames: .35, a little darker than it was.
-static constexpr uint8_t LIGHT_FRAMES = 2;
+#ifndef IB_LIGHT_FRAMES
+#define IB_LIGHT_FRAMES 2
+#endif
+static constexpr uint8_t LIGHT_FRAMES = IB_LIGHT_FRAMES;
 #ifndef IB_RET1
 #define IB_RET1 2
 #endif
-static_assert(CLEAR_FRAMES > 0 && BLACK_FRAMES > 0 && BLACK_EXTRA_FRAMES > 0 && IB_RET1 > 0 && LIGHT_FRAMES > 0,
+static constexpr uint8_t RET1_FRAMES = IB_RET1;  // through uint8_t, so an override above 255 cannot wrap to 0 unseen
+static_assert(CLEAR_FRAMES > 0 && BLACK_FRAMES > 0 && BLACK_EXTRA_FRAMES > 0 && RET1_FRAMES > 0 && LIGHT_FRAMES > 0,
               "every pass needs at least one frame: a zero-frame state is undefined on the controller");
 // One drive pass of `select` on the pixels with lo <= level <= hi, in rows [row0, row1) of the
 // frame (fb, or `saved` streamed from flash).
@@ -423,7 +427,7 @@ bool refreshBySequence(File* shown) {
   const char* failed =
       !rangePass(g_fb, LUT_DRIVE_WHITE, CLEAR_FRAMES, GRAY_WHITE, GRAY_BLACK) ? "clear to white" :
       !rangePass(g_fb, LUT_DRIVE_BLACK, BLACK_FRAMES, GRAY_WHITE + 2, GRAY_BLACK) ? "black" :
-      !rangePass(g_fb, LUT_DRIVE_WHITE, IB_RET1, GRAY_WHITE + 2, GRAY_BLACK - 1) ? "dark gray pull-back" :
+      !rangePass(g_fb, LUT_DRIVE_WHITE, RET1_FRAMES, GRAY_WHITE + 2, GRAY_BLACK - 1) ? "dark gray pull-back" :
       !rangePass(g_fb, LUT_DRIVE_BLACK, BLACK_EXTRA_FRAMES, GRAY_BLACK, GRAY_BLACK) ? "extra black" :
       !rangePass(g_fb, LUT_DRIVE_BLACK, LIGHT_FRAMES, GRAY_WHITE + 1, GRAY_WHITE + 1) ? "light gray" : nullptr;
   if (failed) Serial.printf("[IB] WARN: %s pass BUSY timeout\n", failed);
@@ -515,20 +519,23 @@ void drawTestBars() {
 }
 #elif IB_TEST_BARS == 12
 // Light gray calibration: the four bars in four strips, the light gray of each darkened by 1, 2, 3
-// and 4 frames from white (LIGHT_FRAMES), the dark gray pulled back by IB_RET1 as in production.
+// and 4 frames from white (LIGHT_FRAMES), after the same clear, black, pull-back and extra black as
+// in production. g_fb is put back to renderer levels at the end.
 void drawTestBars() {
   fillBars();
   for (uint32_t i = 0; i < IB_FRAME_LEN; i++) g_fb[i] = ~g_fb[i];
   initGrayMode();
   bool ok = flashClear() && rangePass(g_fb, LUT_DRIVE_WHITE, CLEAR_FRAMES, GRAY_WHITE, GRAY_BLACK) &&
             rangePass(g_fb, LUT_DRIVE_BLACK, BLACK_FRAMES, GRAY_WHITE + 2, GRAY_BLACK) &&
-            rangePass(g_fb, LUT_DRIVE_WHITE, IB_RET1, GRAY_WHITE + 2, GRAY_BLACK - 1);
+            rangePass(g_fb, LUT_DRIVE_WHITE, RET1_FRAMES, GRAY_WHITE + 2, GRAY_BLACK - 1) &&
+            rangePass(g_fb, LUT_DRIVE_BLACK, BLACK_EXTRA_FRAMES, GRAY_BLACK, GRAY_BLACK);
   const uint16_t strip = EPD_H / 4;
   for (int s = 0; ok && s < 4; s++) {
     ok = rangePass(g_fb, LUT_DRIVE_BLACK, s + 1, GRAY_WHITE + 1, GRAY_WHITE + 1, nullptr, s * strip, (s + 1) * strip);
     Serial.printf("[IB] strip %d: light gray darkened %d frames %s\n", s + 1, s + 1, ok ? "ok" : "BUSY");
   }
   sleepDisplay();
+  for (uint32_t i = 0; i < IB_FRAME_LEN; i++) g_fb[i] = ~g_fb[i];
   g_shownKnown = false;
   Serial.println(ok ? "[IB] light gray strips drawn" : "[IB] WARN: light gray strips incomplete");
 }
