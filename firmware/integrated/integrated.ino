@@ -275,6 +275,7 @@ bool loadStepLUTs(uint8_t select, uint8_t frames) {
 // A mask upload: a pixel goes to the KK slot (both planes set: it is driven) when lo <= level <= hi,
 // and only in rows [row0, row1); every other pixel to WW (held). fb and `saved` as in uploadFrame.
 bool uploadRange(const uint8_t* fb, uint8_t lo, uint8_t hi, File* saved = nullptr, uint16_t row0 = 0, uint16_t row1 = EPD_H) {
+  if (!fb && !saved) return false;  // nothing to read the levels from
   const uint32_t bpr = EPD_W / 4;
   uint8_t rowBuf[EPD_W / 4];
   for (uint8_t plane = 0; plane < 2; plane++) {
@@ -379,7 +380,10 @@ bool unshade(File& shown) {
 // The frame sequence (see the header). Frames of drive in the clear to white and in the black
 // pass; IB_RET1 is the dark gray's pull-back (2 frames land it about .7 of the way from white to
 // black) and LIGHT_FRAMES the light gray's darken (IB_TEST_BARS=12 tries 1 to 4 side by side).
-static constexpr uint8_t CLEAR_FRAMES = 15;
+#ifndef IB_CLEAR_FRAMES
+#define IB_CLEAR_FRAMES 15
+#endif
+static constexpr uint8_t CLEAR_FRAMES = IB_CLEAR_FRAMES;
 #ifndef IB_BLACK_FRAMES
 #define IB_BLACK_FRAMES 15
 #endif
@@ -390,7 +394,8 @@ static constexpr uint8_t LIGHT_FRAMES = 2;
 #ifndef IB_RET1
 #define IB_RET1 2
 #endif
-static_assert(IB_RET1 > 0 && BLACK_FRAMES > 0, "every pass needs at least one frame");
+static_assert(CLEAR_FRAMES > 0 && BLACK_FRAMES > 0 && IB_RET1 > 0 && LIGHT_FRAMES > 0,
+              "every pass needs at least one frame: a zero-frame state is undefined on the controller");
 // One drive pass of `select` on the pixels with lo <= level <= hi, in rows [row0, row1) of the
 // frame (fb, or `saved` streamed from flash).
 bool rangePass(const uint8_t* fb, uint8_t select, uint8_t frames, uint8_t lo, uint8_t hi, File* saved = nullptr,
@@ -406,12 +411,13 @@ bool refreshBySequence(File* shown) {
     return false;
   }
   Serial.printf("[IB] cleared (%s)\n", shown ? "no flash" : "flash");
-  const bool ok = rangePass(g_fb, LUT_DRIVE_WHITE, CLEAR_FRAMES, GRAY_WHITE, GRAY_BLACK) &&
-                  rangePass(g_fb, LUT_DRIVE_BLACK, BLACK_FRAMES, GRAY_WHITE + 2, GRAY_BLACK) &&
-                  rangePass(g_fb, LUT_DRIVE_WHITE, IB_RET1, GRAY_WHITE + 2, GRAY_BLACK - 1) &&
-                  rangePass(g_fb, LUT_DRIVE_BLACK, LIGHT_FRAMES, GRAY_WHITE + 1, GRAY_WHITE + 1);
-  if (!ok) Serial.println("[IB] WARN: sequence BUSY timeout");
-  return ok;
+  const char* failed =
+      !rangePass(g_fb, LUT_DRIVE_WHITE, CLEAR_FRAMES, GRAY_WHITE, GRAY_BLACK) ? "clear to white" :
+      !rangePass(g_fb, LUT_DRIVE_BLACK, BLACK_FRAMES, GRAY_WHITE + 2, GRAY_BLACK) ? "black" :
+      !rangePass(g_fb, LUT_DRIVE_WHITE, IB_RET1, GRAY_WHITE + 2, GRAY_BLACK - 1) ? "dark gray pull-back" :
+      !rangePass(g_fb, LUT_DRIVE_BLACK, LIGHT_FRAMES, GRAY_WHITE + 1, GRAY_WHITE + 1) ? "light gray" : nullptr;
+  if (failed) Serial.printf("[IB] WARN: %s pass BUSY timeout\n", failed);
+  return !failed;
 }
 // The saved copy of the frame on the panel, open for streaming, or an invalid File
 // if a flash is due (forceFlash, or the panel's content is unknown) or it cannot be
