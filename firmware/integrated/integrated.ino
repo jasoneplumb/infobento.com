@@ -51,13 +51,15 @@
 #define EPD_W 800
 #define EPD_H 480
 #define IB_FRAME_LEN (EPD_W * EPD_H / 4)  // 96000
-// Frame sequence (#352). A draw is seven refreshes (five after a flash clear):
+// Frame sequence (#352). A draw is eight refreshes (six after a flash clear):
 //   1. take the old image back to white, without a flash: three passes of white drive on its
 //      pixels, nested by shade, last shade first (UNSHADE_STEP_FRAMES);
 //   2. clear every pixel to white (CLEAR_FRAMES);
 //   3. drive the dark gray and black pixels of the new image to black (BLACK_FRAMES);
 //   4. pull the dark gray back toward white (IB_RET1 frames of white drive); black is left alone;
-//   5. darken the light gray pixels from white, as the pass-by-pass render did (LIGHT_FRAMES).
+//   5. drive the black pixels alone for BLACK_EXTRA_FRAMES more, so black is deeper than the dark gray
+//      pass alone would make it without the dark gray landing darker too;
+//   6. darken the light gray pixels from white, as the pass-by-pass render did (LIGHT_FRAMES).
 // Dark gray so comes back from black, which keeps it clearly apart from black; light gray stays
 // where it was and stays visible as small text. No refresh drives a pixel it does not need to.
 // The stock clear, with its flash, replaces step 1 only when the panel's content is unknown
@@ -388,13 +390,20 @@ static constexpr uint8_t CLEAR_FRAMES = IB_CLEAR_FRAMES;
 #define IB_BLACK_FRAMES 15
 #endif
 static constexpr uint8_t BLACK_FRAMES = IB_BLACK_FRAMES;
+// Extra black drive on the black pixels alone, after the dark gray's pull-back: black reaches
+// BLACK_FRAMES + BLACK_EXTRA_FRAMES in all while the dark gray keeps the drive it had at
+// BLACK_FRAMES (a longer pass for both made the dark gray land darker, closer to black).
+#ifndef IB_BLACK_EXTRA
+#define IB_BLACK_EXTRA 5
+#endif
+static constexpr uint8_t BLACK_EXTRA_FRAMES = IB_BLACK_EXTRA;
 // The pass-by-pass render darkened light gray by 1 frame. After the clear of every pixel to white the
 // same frame lands lighter (.70 of white against its .48), so 2 frames: .35, a little darker than it was.
 static constexpr uint8_t LIGHT_FRAMES = 2;
 #ifndef IB_RET1
 #define IB_RET1 2
 #endif
-static_assert(CLEAR_FRAMES > 0 && BLACK_FRAMES > 0 && IB_RET1 > 0 && LIGHT_FRAMES > 0,
+static_assert(CLEAR_FRAMES > 0 && BLACK_FRAMES > 0 && BLACK_EXTRA_FRAMES > 0 && IB_RET1 > 0 && LIGHT_FRAMES > 0,
               "every pass needs at least one frame: a zero-frame state is undefined on the controller");
 // One drive pass of `select` on the pixels with lo <= level <= hi, in rows [row0, row1) of the
 // frame (fb, or `saved` streamed from flash).
@@ -415,6 +424,7 @@ bool refreshBySequence(File* shown) {
       !rangePass(g_fb, LUT_DRIVE_WHITE, CLEAR_FRAMES, GRAY_WHITE, GRAY_BLACK) ? "clear to white" :
       !rangePass(g_fb, LUT_DRIVE_BLACK, BLACK_FRAMES, GRAY_WHITE + 2, GRAY_BLACK) ? "black" :
       !rangePass(g_fb, LUT_DRIVE_WHITE, IB_RET1, GRAY_WHITE + 2, GRAY_BLACK - 1) ? "dark gray pull-back" :
+      !rangePass(g_fb, LUT_DRIVE_BLACK, BLACK_EXTRA_FRAMES, GRAY_BLACK, GRAY_BLACK) ? "extra black" :
       !rangePass(g_fb, LUT_DRIVE_BLACK, LIGHT_FRAMES, GRAY_WHITE + 1, GRAY_WHITE + 1) ? "light gray" : nullptr;
   if (failed) Serial.printf("[IB] WARN: %s pass BUSY timeout\n", failed);
   return !failed;
