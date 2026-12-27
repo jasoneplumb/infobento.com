@@ -62,7 +62,7 @@ function renderSunData(
         y + metrics.bodySize + 2,
         col.value,
         room,
-        undefined,
+        GRAY_DARK,
         fitFontSize(col.value, metrics.heroSize, metrics.headingWeight, room, metrics.bodySize),
         metrics.headingWeight,
       );

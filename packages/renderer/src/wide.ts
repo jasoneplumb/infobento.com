@@ -122,10 +122,10 @@ export function drawHeroBeside(
     ...shown.map((d) => measureText(d.text, metrics.bodySize, metrics.weight)),
   );
   // The hero grows into the stack's height, but must leave the widest detail
-  // line its full width (down to the stacked hero size, below which it clips).
-  const heroRoom = Math.min(
-    Math.floor(maxWidth * WIDE_HERO_MAX_SHARE),
-    maxWidth - metrics.pad - detailWidth,
+  // line its full width (down to MIN_WIDE_HERO_SCALE, below which it clips).
+  const heroRoom = Math.max(
+    0,
+    Math.min(Math.floor(maxWidth * WIDE_HERO_MAX_SHARE), maxWidth - metrics.pad - detailWidth),
   );
   const heroSize = fitFontSize(
     heroText,

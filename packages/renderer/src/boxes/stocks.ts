@@ -54,7 +54,10 @@ function renderWide(
     rowWidth,
     Math.round(metrics.heroSize / 2),
   );
-  if (measureText(`${config.symbol}${priceStr}`, heroSize, metrics.headingWeight) > rowWidth) {
+  // The two strings are drawn separately, so check their widths summed, not the
+  // concatenation (kerning across the join would make that look narrower).
+  const symbolWidth = measureText(config.symbol, heroSize, metrics.headingWeight);
+  if (symbolWidth + measureText(priceStr, heroSize, metrics.headingWeight) > rowWidth) {
     return false;
   }
   const ink = heroInk(heroSize);

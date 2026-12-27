@@ -122,7 +122,12 @@ function filler(id: string): Record<string, unknown> {
  * intent: Render one box type as the first box of a 3-box config and measure its ink
  * method: Box rect = the white run from the interior origin; ink = any non-white pixel in it
  */
-export function measureFill(type: string, orientation: Orientation, context: Context): Fill {
+export function measureFill(
+  type: string,
+  orientation: Orientation,
+  context: Context,
+  showHeaders = false,
+): Fill {
   const [W, H] = orientation === 'landscape' ? [800, 480] : [480, 800];
   const sample = SAMPLES[type];
   if (!sample) throw new Error(`no sample for ${type}`);
@@ -141,7 +146,7 @@ export function measureFill(type: string, orientation: Orientation, context: Con
     refreshesPerDay: 3,
     width: W,
     height: H,
-    showHeaders: false,
+    showHeaders,
     fontSize: 30,
     fontWeight: 0.6,
     cornerRadius: 0,
@@ -253,6 +258,24 @@ describe('box fill (#354)', () => {
       SURVEY_TIMEOUT_MS,
     );
   }
+
+  it(
+    'pins the header to the top of a stretched box while the content moves into the slack',
+    () => {
+      for (const o of ORIENTATIONS) {
+        const bare = measureFill('weather', o, 'last');
+        const headed = measureFill('weather', o, 'last', true);
+        // Header ink starts at the top of the box…
+        expect(headed.top, `${o} header not at top`).toBeLessThan(bare.top);
+        expect(headed.top).toBeLessThanOrEqual(40);
+        // …and the content below it is centred, not piled at the top: the free
+        // space below is the same order as the free space the content sits under.
+        expect(headed.bottom, `${o} content not centred`).toBeLessThan(bare.boxH / 2 - 20);
+        expect(touches(headed)).toEqual([]);
+      }
+    },
+    SURVEY_TIMEOUT_MS,
+  );
 
   for (const o of ORIENTATIONS) {
     for (const c of CONTEXTS) {
