@@ -61,6 +61,17 @@ const ASCENDER_EM = 0.969;
 const CAP_HEIGHT_EM = 0.727;
 
 /**
+ * intent: Measure where hero digits sit inside their text box
+ * returns: `top` = blank pixels above the digits, `ink` = the digits' height
+ */
+export function heroInk(size: number): { top: number; ink: number } {
+  return {
+    top: Math.round((ASCENDER_EM - CAP_HEIGHT_EM) * size),
+    ink: Math.round(CAP_HEIGHT_EM * size),
+  };
+}
+
+/**
  * intent: Draw a hero value with its detail lines beside it, both centred in the box's content band
  * method: Hero grows to `maxHeight` (the stack's old height) but never past
  *   WIDE_HERO_MAX_SHARE of the width, with its digits (not its text box)
@@ -97,12 +108,12 @@ export function drawHeroBeside(
     metrics.heroSize,
   );
   const heroWidth = measureText(heroText, heroSize, metrics.headingWeight);
-  const inkTopGap = Math.round((ASCENDER_EM - CAP_HEIGHT_EM) * heroSize);
-  const centred = Math.round((maxHeight - CAP_HEIGHT_EM * heroSize) / 2) - inkTopGap;
+  const ink = heroInk(heroSize);
+  const centred = Math.round((maxHeight - ink.ink) / 2) - ink.top;
   drawHeroText(
     fb,
     x,
-    y + Math.max(centred, -inkTopGap),
+    y + Math.max(centred, -ink.top),
     heroText,
     maxWidth,
     GRAY_DARK,

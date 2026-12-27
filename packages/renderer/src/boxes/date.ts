@@ -8,6 +8,7 @@ import type { FrameBuffer } from '../index.js';
 import type { LayoutBox, DateBoxConfig } from '@infobento/core';
 import type { FontMetrics } from '../font-metrics.js';
 import { drawText, drawHeroText, drawRect, setPixel, GRAY_DARK, GRAY_LIGHT } from '../draw.js';
+import { drawHeroBeside, fitFontSize, isWide } from '../wide.js';
 import { drawBoxHeader } from './header.js';
 
 const DAYS_OF_WEEK = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
@@ -82,6 +83,40 @@ export function renderDateBox(
   const monthName = MONTHS[useOffset ? local.getUTCMonth() : local.getMonth()] ?? 'JAN';
   const year = useOffset ? local.getUTCFullYear() : local.getFullYear();
 
+  // Wide box: day and month sit beside a hero day number grown to the stack's
+  // height. The opt-in year-progress row keeps the stacked layout.
+  const stackHeight = 2 * metrics.bodySize + 5 + metrics.heroSize;
+  if (
+    config.showYearProgress !== true &&
+    isWide(contentWidth, metrics) &&
+    cy + stackHeight <= contentEnd
+  ) {
+    drawHeroBeside(
+      fb,
+      x + metrics.pad,
+      cy,
+      contentWidth,
+      stackHeight,
+      String(dayNum),
+      [
+        { text: dayName, emphasis: true },
+        { text: `${monthName} ${String(year)}`, emphasis: true },
+      ],
+      metrics,
+    );
+    return;
+  }
+
+  // Small lines shrink (down to 70 %) rather than clip in a narrow box.
+  const smallFont = (text: string): number =>
+    fitFontSize(
+      text,
+      metrics.bodySize,
+      metrics.weight,
+      contentWidth,
+      Math.round(metrics.bodySize * 0.7),
+    );
+
   // Line 1: Day-of-week (small font)
   if (cy + metrics.bodySize > contentEnd) return;
   drawText(
@@ -91,7 +126,7 @@ export function renderDateBox(
     dayName,
     contentWidth,
     undefined,
-    metrics.bodySize,
+    smallFont(dayName),
     metrics.weight,
   );
   cy += metrics.bodySize + 1;
@@ -119,7 +154,7 @@ export function renderDateBox(
     `${monthName} ${String(year)}`,
     contentWidth,
     undefined,
-    metrics.bodySize,
+    smallFont(`${monthName} ${String(year)}`),
     metrics.weight,
   );
   cy += metrics.bodySize + 3;

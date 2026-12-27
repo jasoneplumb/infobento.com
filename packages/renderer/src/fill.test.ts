@@ -82,7 +82,11 @@ const SAMPLES: Record<string, Record<string, unknown>> = {
     year: '1858',
     category: 'events',
   },
-  holidays: { type: 'holidays', countryCode: 'US', data: { name: "New Year's Day", date: '2027-01-01' } },
+  holidays: {
+    type: 'holidays',
+    countryCode: 'US',
+    data: { name: "New Year's Day", date: '2027-01-01' },
+  },
 };
 
 const TYPES = Object.keys(SAMPLES);
@@ -203,33 +207,43 @@ const CONTEXTS: Context[] = ['full', 'split', 'last', 'last-split'];
 
 describe('box fill (#354)', () => {
   if (process.env.FILL_REPORT === '1') {
-    it('prints the fill table', () => {
-      const lines = ['orient    ctx   type        box       top bot left right fillH fillV flags'];
-      for (const o of ORIENTATIONS) {
-        for (const c of CONTEXTS) {
-          for (const t of TYPES) {
-            const f = measureFill(t, o, c);
-            lines.push(
-              `${o.padEnd(9)} ${c.padEnd(5)} ${t.padEnd(11)} ${`${f.boxW}x${f.boxH}`.padEnd(9)} ` +
-                `${String(f.top).padStart(3)} ${String(f.bottom).padStart(3)} ${String(f.left).padStart(4)} ` +
-                `${String(f.right).padStart(5)} ${f.fillH.toFixed(2)}  ${f.fillV.toFixed(2)}  ${touches(f).join(',')}`,
-            );
+    it(
+      'prints the fill table',
+      () => {
+        const lines = [
+          'orient    ctx   type        box       top bot left right fillH fillV flags',
+        ];
+        for (const o of ORIENTATIONS) {
+          for (const c of CONTEXTS) {
+            for (const t of TYPES) {
+              const f = measureFill(t, o, c);
+              lines.push(
+                `${o.padEnd(9)} ${c.padEnd(5)} ${t.padEnd(11)} ${`${f.boxW}x${f.boxH}`.padEnd(9)} ` +
+                  `${String(f.top).padStart(3)} ${String(f.bottom).padStart(3)} ${String(f.left).padStart(4)} ` +
+                  `${String(f.right).padStart(5)} ${f.fillH.toFixed(2)}  ${f.fillV.toFixed(2)}  ${touches(f).join(',')}`,
+              );
+            }
           }
         }
-      }
-      console.log(lines.join('\n'));
-      expect(lines.length).toBeGreaterThan(1);
-    }, SURVEY_TIMEOUT_MS);
+        console.log(lines.join('\n'));
+        expect(lines.length).toBeGreaterThan(1);
+      },
+      SURVEY_TIMEOUT_MS,
+    );
   }
 
   for (const o of ORIENTATIONS) {
     for (const c of CONTEXTS) {
-      it(`draws something inside every box type (${o}, ${c})`, () => {
-        for (const t of TYPES) {
-          const f = measureFill(t, o, c);
-          expect(f.fillH, `${t} is empty`).toBeGreaterThan(0);
-        }
-      }, SURVEY_TIMEOUT_MS);
+      it(
+        `draws something inside every box type (${o}, ${c})`,
+        () => {
+          for (const t of TYPES) {
+            const f = measureFill(t, o, c);
+            expect(f.fillH, `${t} is empty`).toBeGreaterThan(0);
+          }
+        },
+        SURVEY_TIMEOUT_MS,
+      );
     }
   }
 });

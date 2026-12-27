@@ -9,6 +9,7 @@ import type { FrameBuffer } from '../index.js';
 import type { LayoutBox, ProgressBoxConfig } from '@infobento/core';
 import type { FontMetrics } from '../font-metrics.js';
 import { drawText, drawHeroText, setPixel, GRAY_DARK, GRAY_LIGHT } from '../draw.js';
+import { fitFontSize } from '../wide.js';
 import { drawBoxHeader } from './header.js';
 
 /**
@@ -106,19 +107,25 @@ export function renderProgressBox(
   const pct = Math.round(fraction * 100);
   const pctStr = `${String(pct)}%`;
 
-  // Hero percentage
+  // Hero percentage — shrinks to fit rather than running into the box edge
+  const contentWidth = width - metrics.pad * 2;
   drawHeroText(
     fb,
     x + metrics.pad,
     cy,
     pctStr,
-    undefined,
+    contentWidth,
     GRAY_DARK,
-    metrics.heroSize,
+    fitFontSize(
+      pctStr,
+      metrics.heroSize,
+      metrics.headingWeight,
+      contentWidth,
+      Math.round(metrics.heroSize / 2),
+    ),
     metrics.headingWeight,
   );
 
-  const heroWidth = pctStr.length * metrics.heroAdvance;
   cy += metrics.heroSize + 2;
 
   // Progress bar
@@ -144,7 +151,4 @@ export function renderProgressBox(
     );
     cy += metrics.bodySize + metrics.pad;
   }
-
-  // Suppress unused variable warning
-  void heroWidth;
 }

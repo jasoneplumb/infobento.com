@@ -9,7 +9,9 @@ import qrcode from 'qrcode-generator';
 import type { FrameBuffer } from '../index.js';
 import type { LayoutBox, QRBoxConfig } from '@infobento/core';
 import type { FontMetrics } from '../font-metrics.js';
-import { setPixel, drawRect } from '../draw.js';
+import { setPixel, drawRect, drawText, GRAY_DARK } from '../draw.js';
+import { measureText } from '../ttf-font.js';
+import { fitFontSize } from '../wide.js';
 import { drawBoxHeader } from './header.js';
 
 /** Minimum quiet zone around QR code in modules (for scannability) */
@@ -60,9 +62,54 @@ export function renderQRBox(
   // Outline size = QR size + 2px border on each side
   const outlineSize = qrSize + 4;
 
-  // Center outline within body area
-  const outlineX = bodyX + Math.floor((bodyWidth - outlineSize) / 2);
-  const outlineY = bodyY + Math.floor((bodyHeight - outlineSize) / 2);
+  // The QR is square, so a box wider or taller than it has room to spare. Spend
+  // that on a caption (the URL without its scheme): beside the code when the box
+  // is wide, below it when the box is tall, centred as one group; no caption
+  // when it would not fit (the code itself is never shrunk for it).
+  const label = config.url.replace(/^https?:\/\//i, '');
+  const gap = metrics.pad;
+  const sideRoom = bodyWidth - outlineSize - gap;
+  const belowRoom = bodyHeight - outlineSize - gap;
+  const minFont = Math.round(metrics.bodySize * 0.6);
+  const sideFont = fitFontSize(label, metrics.bodySize, metrics.weight, sideRoom, minFont);
+  const belowFont = fitFontSize(label, metrics.bodySize, metrics.weight, bodyWidth, minFont);
+  const sideFits = sideRoom > 0 && measureText(label, sideFont, metrics.weight) <= sideRoom;
+  const belowFits = belowFont + 2 <= belowRoom;
+  const labelFont = sideFits ? sideFont : belowFont;
+  const labelWidth = measureText(label, labelFont, metrics.weight);
+  const labelBeside = sideFits;
+  const labelBelow = !sideFits && belowFits;
+
+  // Center the code (plus its caption, if any) within the body area
+  const groupWidth = labelBeside ? outlineSize + gap + labelWidth : outlineSize;
+  const groupHeight = labelBelow ? outlineSize + gap + labelFont : outlineSize;
+  const outlineX = bodyX + Math.floor((bodyWidth - groupWidth) / 2);
+  const outlineY = bodyY + Math.floor((bodyHeight - groupHeight) / 2);
+  if (labelBeside) {
+    const labelY = outlineY + Math.floor((outlineSize - labelFont) / 2);
+    drawText(
+      fb,
+      outlineX + outlineSize + gap,
+      labelY,
+      label,
+      labelWidth,
+      GRAY_DARK,
+      labelFont,
+      metrics.weight,
+    );
+  } else if (labelBelow) {
+    const labelX = bodyX + Math.floor((bodyWidth - labelWidth) / 2);
+    drawText(
+      fb,
+      labelX,
+      outlineY + outlineSize + gap,
+      label,
+      labelWidth,
+      GRAY_DARK,
+      labelFont,
+      metrics.weight,
+    );
+  }
 
   // Draw thin 1px outline around the QR code
   drawRect(fb, outlineX, outlineY, outlineSize, outlineSize);

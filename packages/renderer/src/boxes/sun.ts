@@ -7,7 +7,8 @@
 import type { FrameBuffer } from '../index.js';
 import type { LayoutBox, SunBoxConfig } from '@infobento/core';
 import type { FontMetrics } from '../font-metrics.js';
-import { drawText, drawTextWrapped, GRAY_DARK, GRAY_LIGHT } from '../draw.js';
+import { drawText, drawTextWrapped, drawHeroText, GRAY_DARK, GRAY_LIGHT } from '../draw.js';
+import { fitFontSize, isWide } from '../wide.js';
 import { drawBoxHeader } from './header.js';
 
 export function renderSunBox(
@@ -42,6 +43,33 @@ function renderSunData(
   data: { sunrise: string; sunset: string; dayLength: string },
   metrics: FontMetrics,
 ): number {
+  // Wide box: three columns (label over a hero value) instead of three stacked rows.
+  const columnHeight = metrics.bodySize + 2 + metrics.heroSize;
+  if (isWide(maxWidth, metrics) && y + columnHeight <= maxY) {
+    const columns = [
+      { label: 'RISE', value: data.sunrise.slice(0, 5) },
+      { label: 'SET', value: data.sunset.slice(0, 5) },
+      { label: 'DAY', value: data.dayLength },
+    ];
+    const columnWidth = Math.floor(maxWidth / columns.length);
+    columns.forEach((col, i) => {
+      const cx = x + i * columnWidth;
+      const room = columnWidth - metrics.pad;
+      drawText(fb, cx, y, col.label, room, GRAY_DARK, metrics.bodySize, metrics.weight);
+      drawHeroText(
+        fb,
+        cx,
+        y + metrics.bodySize + 2,
+        col.value,
+        room,
+        undefined,
+        fitFontSize(col.value, metrics.heroSize, metrics.headingWeight, room, metrics.bodySize),
+        metrics.headingWeight,
+      );
+    });
+    return y + columnHeight + metrics.pad;
+  }
+
   const labelCol = 5 * metrics.bodyAdvance;
   const rowHeight = metrics.bodySize + metrics.rowGap;
   let cy = y;
