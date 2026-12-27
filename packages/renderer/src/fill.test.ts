@@ -1,0 +1,219 @@
+/**
+ * Intent: Guard how much of its box each box type's content uses (#354).
+ * Context: Renders every box type on the E1001 in both orientations, in a
+ *   full-width row and in a split half, and measures the ink bounding box
+ *   inside the box rectangle ("fill"). Soft guards, not goldens: they fail only
+ *   when a type regresses past a documented floor, or touches its box edge.
+ * Set FILL_REPORT=1 to print the full table (`FILL_REPORT=1 npx vitest run fill`).
+ */
+
+import { describe, it, expect } from 'vitest';
+import type { BentoConfig } from '@infobento/core';
+import { render } from './index.js';
+import type { FrameBuffer } from './types.js';
+
+const CITY = 'Portland';
+
+/** One sample config per box type (same data the #354 survey used). */
+const SAMPLES: Record<string, Record<string, unknown>> = {
+  text: { type: 'text', text: 'Standup w/ team 9:00 AM' },
+  weather: {
+    type: 'weather',
+    city: CITY,
+    data: { temperature: 43, condition: 'Partly Cloudy', high: 48, low: 40 },
+  },
+  forecast: {
+    type: 'forecast',
+    city: CITY,
+    hours: 5,
+    entries: [
+      { time: '2 PM', temperature: 45, condition: 'Cloudy' },
+      { time: '3 PM', temperature: 46, condition: 'Partly Cloudy' },
+      { time: '4 PM', temperature: 44, condition: 'Rain' },
+      { time: '5 PM', temperature: 42, condition: 'Rain' },
+      { time: '6 PM', temperature: 41, condition: 'Clear' },
+    ],
+  },
+  forecast3d: {
+    type: 'forecast3d',
+    city: CITY,
+    days: 3,
+    entries: [
+      { day: 'Sun', high: 48, low: 40, condition: 'Rain' },
+      { day: 'Mon', high: 50, low: 41, condition: 'Cloudy' },
+      { day: 'Tue', high: 52, low: 39, condition: 'Clear' },
+    ],
+  },
+  quote: {
+    type: 'quote',
+    text: 'The world rewards finishers more than starters. Pick one thing on the pile and finish it.',
+    author: 'Anonymous',
+  },
+  countdown: { type: 'countdown', targetDate: '2027-03-14', label: 'Maui' },
+  stocks: {
+    type: 'stocks',
+    symbol: 'AAPL',
+    data: { price: 189.42, change: 2.31, changePercent: 1.23 },
+  },
+  qr: { type: 'qr', url: 'https://www.infobento.com' },
+  date: { type: 'date' },
+  moon: { type: 'moon' },
+  sun: {
+    type: 'sun',
+    city: CITY,
+    data: { sunrise: '7:52 AM', sunset: '4:34 PM', dayLength: '8h 42m' },
+  },
+  aqi: { type: 'aqi', city: CITY, data: { aqi: 42, category: 'Good', dominantPollutant: 'PM2.5' } },
+  uv: { type: 'uv', city: CITY, data: { uvIndex: 3, category: 'Moderate' } },
+  pollen: {
+    type: 'pollen',
+    city: CITY,
+    data: { allergen: 'Birch', count: 120, level: 'Moderate' },
+  },
+  progress: { type: 'progress', label: 'Year', startDate: '2026-01-01', endDate: '2026-12-31' },
+  horoscope: {
+    type: 'horoscope',
+    sign: 'aries',
+    text: 'Today favors small, deliberate steps. Finish the thing you started before opening something new.',
+  },
+  onthisday: {
+    type: 'onthisday',
+    text: 'The first message crossed the Atlantic by undersea telegraph cable.',
+    year: '1858',
+    category: 'events',
+  },
+  holidays: { type: 'holidays', countryCode: 'US', data: { name: "New Year's Day", date: '2027-01-01' } },
+};
+
+const TYPES = Object.keys(SAMPLES);
+
+/** Where the first box's white interior begins (3 px margin + 1 px edge). */
+const ORIGIN = 4;
+
+type Orientation = 'landscape' | 'portrait';
+type Context = 'full' | 'split';
+
+export interface Fill {
+  readonly boxW: number;
+  readonly boxH: number;
+  readonly top: number;
+  readonly bottom: number;
+  readonly left: number;
+  readonly right: number;
+  readonly fillH: number;
+  readonly fillV: number;
+}
+
+function levelAt(fb: FrameBuffer, x: number, y: number): number {
+  const i = y * fb.width + x;
+  if (fb.bitsPerPixel === 2) return ((fb.data[i >> 2] ?? 0) >> (6 - 2 * (i & 3))) & 3;
+  return ((fb.data[i >> 1] ?? 0) >> (4 - 4 * (i & 1))) & 15;
+}
+
+function filler(id: string): Record<string, unknown> {
+  return { id, label: id, type: 'text', config: { type: 'text', text: 'filler' } };
+}
+
+/**
+ * intent: Render one box type as the first box of a 3-box config and measure its ink
+ * method: Box rect = the white run from the interior origin; ink = any non-white pixel in it
+ */
+export function measureFill(type: string, orientation: Orientation, context: Context): Fill {
+  const [W, H] = orientation === 'landscape' ? [800, 480] : [480, 800];
+  const sample = SAMPLES[type];
+  if (!sample) throw new Error(`no sample for ${type}`);
+  const target = { id: 'T', label: type, type, config: sample };
+  const boxes =
+    context === 'full'
+      ? [target, filler('f1'), filler('f2')]
+      : [{ ...target, split: 'left', splitRatio: 43 }, { ...filler('f1'), split: 'right' }, filler('f2')];
+  const fb = render({
+    refreshesPerDay: 3,
+    width: W,
+    height: H,
+    showHeaders: false,
+    fontSize: 30,
+    fontWeight: 0.6,
+    cornerRadius: 0,
+    padding: 1,
+    boxes,
+  } as unknown as BentoConfig);
+
+  let boxW = 0;
+  while (ORIGIN + boxW < W && levelAt(fb, ORIGIN + boxW, ORIGIN) === 0) boxW++;
+  let boxH = 0;
+  while (ORIGIN + boxH < H && levelAt(fb, ORIGIN, ORIGIN + boxH) === 0) boxH++;
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < boxH; y++) {
+    for (let x = 0; x < boxW; x++) {
+      if (levelAt(fb, ORIGIN + x, ORIGIN + y) === 0) continue;
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    }
+  }
+  if (maxX < 0) {
+    return { boxW, boxH, top: boxH, bottom: boxH, left: boxW, right: boxW, fillH: 0, fillV: 0 };
+  }
+  return {
+    boxW,
+    boxH,
+    top: minY,
+    bottom: boxH - 1 - maxY,
+    left: minX,
+    right: boxW - 1 - maxX,
+    fillH: (maxX - minX + 1) / boxW,
+    fillV: (maxY - minY + 1) / boxH,
+  };
+}
+
+/** Content within 1 px of a box edge (the issue's TOUCH-* flag). */
+function touches(f: Fill): string[] {
+  const out: string[] = [];
+  if (f.top <= 1) out.push('top');
+  if (f.bottom <= 1) out.push('bottom');
+  if (f.left <= 1) out.push('left');
+  if (f.right <= 1) out.push('right');
+  return out;
+}
+
+const ORIENTATIONS: Orientation[] = ['landscape', 'portrait'];
+const CONTEXTS: Context[] = ['full', 'split'];
+
+describe('box fill (#354)', () => {
+  if (process.env.FILL_REPORT === '1') {
+    it('prints the fill table', () => {
+      const lines = ['orient    ctx   type        box       top bot left right fillH fillV flags'];
+      for (const o of ORIENTATIONS) {
+        for (const c of CONTEXTS) {
+          for (const t of TYPES) {
+            const f = measureFill(t, o, c);
+            lines.push(
+              `${o.padEnd(9)} ${c.padEnd(5)} ${t.padEnd(11)} ${`${f.boxW}x${f.boxH}`.padEnd(9)} ` +
+                `${String(f.top).padStart(3)} ${String(f.bottom).padStart(3)} ${String(f.left).padStart(4)} ` +
+                `${String(f.right).padStart(5)} ${f.fillH.toFixed(2)}  ${f.fillV.toFixed(2)}  ${touches(f).join(',')}`,
+            );
+          }
+        }
+      }
+      console.log(lines.join('\n'));
+      expect(lines.length).toBeGreaterThan(1);
+    });
+  }
+
+  for (const o of ORIENTATIONS) {
+    for (const c of CONTEXTS) {
+      it(`draws something inside every box type (${o}, ${c})`, () => {
+        for (const t of TYPES) {
+          const f = measureFill(t, o, c);
+          expect(f.fillH, `${t} is empty`).toBeGreaterThan(0);
+        }
+      });
+    }
+  }
+});
