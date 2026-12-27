@@ -109,6 +109,13 @@ export function renderProgressBox(
 
   // Hero percentage — shrinks to fit rather than running into the box edge
   const contentWidth = width - metrics.pad * 2;
+  const heroFont = fitFontSize(
+    pctStr,
+    metrics.heroSize,
+    metrics.headingWeight,
+    contentWidth,
+    Math.round(metrics.heroSize / 2),
+  );
   drawHeroText(
     fb,
     x + metrics.pad,
@@ -116,17 +123,13 @@ export function renderProgressBox(
     pctStr,
     contentWidth,
     GRAY_DARK,
-    fitFontSize(
-      pctStr,
-      metrics.heroSize,
-      metrics.headingWeight,
-      contentWidth,
-      Math.round(metrics.heroSize / 2),
-    ),
+    heroFont,
     metrics.headingWeight,
   );
 
-  cy += metrics.heroSize + 2;
+  // Advance by the size actually drawn: a hero shrunk for a narrow box must not
+  // leave the full-size gap above the bar.
+  cy += heroFont + 2;
 
   // Progress bar
   const barY = cy;

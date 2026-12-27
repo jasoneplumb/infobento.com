@@ -199,15 +199,18 @@ export function renderMoonBox(
   const bitmapY = cy;
 
   // Wide box: the illumination becomes a hero value at the right, beside the name.
+  // Its detail column is two body *lines* (line height, not font size, so it is
+  // taller than the stacked text block); the band must hold both.
   const contentWidth = width - metrics.pad * 2;
-  if (isWide(contentWidth, metrics) && cy + textBlock <= y + height - metrics.pad) {
-    drawMoonBitmap(fb, bitmapX, cy + Math.floor((textBlock - bitmapSize) / 2), index, scale);
+  const band = Math.max(textBlock, 2 * metrics.bodyLineHeight);
+  if (isWide(contentWidth, metrics) && cy + band <= y + height - metrics.pad) {
+    drawMoonBitmap(fb, bitmapX, cy + Math.floor((band - bitmapSize) / 2), index, scale);
     drawHeroBeside(
       fb,
       bitmapX + bitmapSize + metrics.pad,
       cy,
       contentWidth - bitmapSize - metrics.pad,
-      textBlock,
+      band,
       `${String(illumination)}%`,
       [{ text: name, emphasis: true }, { text: 'illuminated' }],
       metrics,

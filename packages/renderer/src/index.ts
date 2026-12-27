@@ -52,6 +52,7 @@ import { renderHolidaysBox } from './boxes/holidays.js';
 import type { FrameBuffer } from './types.js';
 import type { FontMetrics } from './font-metrics.js';
 import { computeFontMetrics } from './font-metrics.js';
+import { isWide } from './wide.js';
 
 // Re-export PNG conversion, types, and font metrics
 export { frameToPng } from './png.js';
@@ -264,10 +265,15 @@ function computeMinHeight(
     return shell(2 * metrics.bodySize + 5 + metrics.heroSize + progress);
   }
   if (box.type === 'moon') {
-    return shell(Math.max(20, 2 * metrics.bodySize + 3));
+    // The wide layout's detail column is two body *lines*, taller than the stacked block.
+    const stacked = Math.max(20, 2 * metrics.bodySize + 3);
+    return shell(isWide(bodyWidth, metrics) ? Math.max(stacked, 2 * lineH) : stacked);
   }
   if (box.type === 'sun') {
-    return shell(3 * metrics.bodySize + 2 * metrics.rowGap);
+    // The wide layout is one label over a hero value, which can be taller than three rows.
+    const stacked = 3 * metrics.bodySize + 2 * metrics.rowGap;
+    const columns = metrics.bodySize + 2 + metrics.heroSize;
+    return shell(isWide(bodyWidth, metrics) ? Math.max(stacked, columns) : stacked);
   }
   if (box.type === 'aqi') {
     return shell(metrics.heroSize + 2 + metrics.bodySize);

@@ -134,9 +134,11 @@ export function drawHeroBeside(
     0,
     Math.min(Math.floor(maxWidth * WIDE_HERO_MAX_SHARE), maxWidth - metrics.pad - detailWidth),
   );
+  // Start from the band height alone: in a band shorter than the stacked hero
+  // (the moon's two-line row) the hero must shrink into it, not overflow above it.
   const heroSize = fitFontSize(
     heroText,
-    Math.max(metrics.heroSize, maxHeight),
+    maxHeight,
     metrics.headingWeight,
     heroRoom,
     Math.round(metrics.heroSize * MIN_WIDE_HERO_SCALE),
@@ -144,12 +146,16 @@ export function drawHeroBeside(
   const heroWidth = measureText(heroText, heroSize, metrics.headingWeight);
   const ink = heroInk(heroSize);
   const centred = Math.round((maxHeight - ink.ink) / 2) - ink.top;
+  // Clip at the room reserved for the hero (a rasterizer can draw a pixel past its
+  // measured advance, which must not land in the detail column), but never below
+  // the hero's own width: a squeezed box can leave `heroRoom` smaller than the hero.
+  const heroClip = Math.min(maxWidth, Math.max(heroRoom, heroWidth));
   drawHeroText(
     fb,
     x,
     y + Math.max(centred, -ink.top),
     heroText,
-    maxWidth,
+    heroClip,
     GRAY_DARK,
     heroSize,
     metrics.headingWeight,

@@ -17,6 +17,35 @@ import { drawBoxHeader } from './header.js';
 /** Minimum quiet zone around QR code in modules (for scannability) */
 const QUIET_ZONE_MODULES = 2;
 
+/** Smallest font a caption is shrunk to before it is dropped: 60 % of the body size. */
+function minCaptionFont(metrics: FontMetrics): number {
+  return Math.round(metrics.bodySize * 0.6);
+}
+
+/**
+ * intent: Pick the font for a caption drawn below the code
+ * method: Start from the smaller of the body size and the room below, so a
+ *   short label that fits horizontally is still shrunk to the available height
+ *   (starting from the body size alone made `font <= room` fail for any room
+ *   under the body size, even though the label fits at a size equal to the room)
+ * returns: the font size, or 0 when even the smallest caption font does not fit
+ */
+export function belowCaptionFont(
+  label: string,
+  metrics: FontMetrics,
+  bodyWidth: number,
+  belowRoom: number,
+): number {
+  const font = fitFontSize(
+    label,
+    Math.min(metrics.bodySize, belowRoom),
+    metrics.weight,
+    bodyWidth,
+    minCaptionFont(metrics),
+  );
+  return font <= belowRoom ? font : 0;
+}
+
 /**
  * intent: Render a complete QR code bento box into the frame buffer
  * method: Uppercase label, thin 1px outline around QR, centered scaled QR with quiet zone
@@ -70,11 +99,16 @@ export function renderQRBox(
   const gap = metrics.pad;
   const sideRoom = bodyWidth - outlineSize - gap;
   const belowRoom = bodyHeight - outlineSize - gap;
-  const minFont = Math.round(metrics.bodySize * 0.6);
-  const sideFont = fitFontSize(label, metrics.bodySize, metrics.weight, sideRoom, minFont);
-  const belowFont = fitFontSize(label, metrics.bodySize, metrics.weight, bodyWidth, minFont);
+  const sideFont = fitFontSize(
+    label,
+    metrics.bodySize,
+    metrics.weight,
+    sideRoom,
+    minCaptionFont(metrics),
+  );
+  const belowFont = belowCaptionFont(label, metrics, bodyWidth, belowRoom);
   const sideFits = sideRoom > 0 && measureText(label, sideFont, metrics.weight) <= sideRoom;
-  const belowFits = belowFont <= belowRoom;
+  const belowFits = belowFont > 0;
   const labelFont = sideFits ? sideFont : belowFont;
   const labelWidth = measureText(label, labelFont, metrics.weight);
   const labelBeside = sideFits;
