@@ -190,7 +190,10 @@ export function renderMoonBox(
   // Phase bitmap — an integer multiple of the 20 px native bitmap that fits the
   // two-line text block, so the moon keeps pace with the font size.
   const textBlock = 2 * metrics.bodySize + 3;
-  const scale = Math.max(1, Math.floor(textBlock / MOON_BITMAP_SIZE));
+  // …and takes at most 30 % of the content width, so a narrow box keeps room
+  // for the text and the bitmap never crosses the box edge.
+  const maxScaleForWidth = Math.floor(((width - metrics.pad * 2) * 0.3) / MOON_BITMAP_SIZE);
+  const scale = Math.max(1, Math.min(Math.floor(textBlock / MOON_BITMAP_SIZE), maxScaleForWidth));
   const bitmapSize = MOON_BITMAP_SIZE * scale;
   const bitmapX = x + metrics.pad;
   const bitmapY = cy;

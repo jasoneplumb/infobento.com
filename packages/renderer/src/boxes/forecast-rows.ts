@@ -63,6 +63,7 @@ export function drawForecastRows(
 
   const valueX = x + leadWidth + gap;
   const tailX = valueX + valueWidth + gap;
+  const valueRoom = x + maxWidth - valueX;
   const tailRoom = x + maxWidth - tailX;
   const rowHeight = metrics.bodySize + metrics.rowGap;
   let cy = y;
@@ -70,16 +71,18 @@ export function drawForecastRows(
   for (const row of rows) {
     if (cy + metrics.bodySize > maxY) return;
     drawText(fb, x, cy, row.lead, leadWidth, GRAY_LIGHT, size, metrics.weight);
-    drawText(
-      fb,
-      valueX,
-      cy,
-      row.value,
-      Math.min(valueWidth, x + maxWidth - valueX),
-      undefined,
-      size,
-      metrics.weight,
-    );
+    if (valueRoom > 0) {
+      drawText(
+        fb,
+        valueX,
+        cy,
+        row.value,
+        Math.min(valueWidth, valueRoom),
+        undefined,
+        size,
+        metrics.weight,
+      );
+    }
     if (tailRoom > 0) {
       drawText(fb, tailX, cy, row.tail, tailRoom, undefined, size, metrics.weight);
     }

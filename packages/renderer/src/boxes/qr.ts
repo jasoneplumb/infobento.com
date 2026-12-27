@@ -74,7 +74,7 @@ export function renderQRBox(
   const sideFont = fitFontSize(label, metrics.bodySize, metrics.weight, sideRoom, minFont);
   const belowFont = fitFontSize(label, metrics.bodySize, metrics.weight, bodyWidth, minFont);
   const sideFits = sideRoom > 0 && measureText(label, sideFont, metrics.weight) <= sideRoom;
-  const belowFits = belowFont + 2 <= belowRoom;
+  const belowFits = belowFont <= belowRoom;
   const labelFont = sideFits ? sideFont : belowFont;
   const labelWidth = measureText(label, labelFont, metrics.weight);
   const labelBeside = sideFits;

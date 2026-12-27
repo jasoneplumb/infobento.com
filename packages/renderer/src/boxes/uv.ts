@@ -10,7 +10,7 @@ import type { LayoutBox, UVBoxConfig } from '@infobento/core';
 import type { FontMetrics } from '../font-metrics.js';
 import { drawText, drawTextWrapped, drawHeroText, GRAY_DARK, GRAY_LIGHT } from '../draw.js';
 import { drawBoxHeader } from './header.js';
-import { drawHeroBeside, isWide } from '../wide.js';
+import { drawHeroBeside, wideBand } from '../wide.js';
 
 /**
  * intent: Render a complete UV bento box into the frame buffer
@@ -43,13 +43,19 @@ export function renderUVBox(
   const uvStr = String(config.data.uvIndex);
 
   // Wide box: band and city sit beside a hero grown to the stack's height.
-  if (isWide(contentWidth, metrics)) {
+  const band = wideBand(
+    contentWidth,
+    metrics.heroSize + 2 + metrics.bodySize,
+    contentEnd - cy,
+    metrics,
+  );
+  if (band > 0) {
     drawHeroBeside(
       fb,
       cx,
       cy,
       contentWidth,
-      Math.min(metrics.heroSize + 2 + metrics.bodySize, contentEnd - cy),
+      band,
       uvStr,
       [{ text: config.data.category, emphasis: true }, { text: config.city }],
       metrics,

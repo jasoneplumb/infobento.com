@@ -10,7 +10,7 @@ import type { LayoutBox, AQIBoxConfig } from '@infobento/core';
 import type { FontMetrics } from '../font-metrics.js';
 import { drawText, drawTextWrapped, drawHeroText, GRAY_DARK, GRAY_LIGHT } from '../draw.js';
 import { drawBoxHeader } from './header.js';
-import { drawHeroBeside, isWide } from '../wide.js';
+import { drawHeroBeside, wideBand } from '../wide.js';
 
 /**
  * intent: Render a complete AQI bento box into the frame buffer
@@ -75,19 +75,20 @@ function renderAQIData(
   const aqiStr = String(aqi);
 
   // Wide box: category and details sit beside a hero grown to the stack's height.
-  if (isWide(maxWidth, metrics)) {
+  const band = wideBand(maxWidth, metrics.heroSize + 2 + metrics.bodySize, maxY - cy, metrics);
+  if (band > 0) {
     const uvLine = uvIndex != null ? `UV:${String(Math.round(uvIndex))} ` : '';
     drawHeroBeside(
       fb,
       x,
       cy,
       maxWidth,
-      Math.min(metrics.heroSize + 2 + metrics.bodySize, maxY - cy),
+      band,
       aqiStr,
       [{ text: category, emphasis: true }, { text: `${uvLine}${dominantPollutant}` }],
       metrics,
     );
-    return cy + metrics.heroSize + 2 + metrics.bodySize + metrics.pad;
+    return cy + band + metrics.pad;
   }
 
   drawHeroText(fb, x, cy, aqiStr, maxWidth, GRAY_DARK, metrics.heroSize, metrics.headingWeight);
