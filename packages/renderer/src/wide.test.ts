@@ -57,3 +57,14 @@ describe('heroInk', () => {
     expect(big.top + big.ink).toBeLessThanOrEqual(80);
   });
 });
+
+describe('fitFontSize with several strings', () => {
+  it('fits the sum of the separately measured widths', () => {
+    const parts = ['AAPL', '189.42'];
+    const fitted = fitFontSize(parts, 150, 900, 400, 8);
+    const sum = (at: number): number =>
+      parts.reduce((total, p) => total + measureText(p, at, 900), 0);
+    expect(sum(fitted)).toBeLessThanOrEqual(400);
+    expect(sum(fitted + 1)).toBeGreaterThan(400);
+  });
+});

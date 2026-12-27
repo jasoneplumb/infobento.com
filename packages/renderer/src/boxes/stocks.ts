@@ -47,15 +47,14 @@ function renderWide(
   const changeStr = formatChange(data.change, data.changePercent, config.duration);
   const changeGap = metrics.rowGap;
   const rowWidth = maxWidth - metrics.pad;
+  // Symbol and price are drawn separately, so their widths are fitted summed.
   const heroSize = fitFontSize(
-    `${config.symbol}${priceStr}`,
+    [config.symbol, priceStr],
     stackHeight - metrics.bodySize - changeGap,
     metrics.headingWeight,
     rowWidth,
     Math.round(metrics.heroSize / 2),
   );
-  // The two strings are drawn separately, so check their widths summed, not the
-  // concatenation (kerning across the join would make that look narrower).
   const symbolWidth = measureText(config.symbol, heroSize, metrics.headingWeight);
   if (symbolWidth + measureText(priceStr, heroSize, metrics.headingWeight) > rowWidth) {
     return false;

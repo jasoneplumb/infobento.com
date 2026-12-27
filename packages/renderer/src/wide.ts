@@ -57,23 +57,30 @@ export function wideBand(
 
 /**
  * intent: Largest font size not above `size` at which `text` fits `maxWidth`
- * method: Scale linearly, then step down past rounding until the measured width fits
+ * method: Scale linearly, then step down past rounding until the measured width
+ *   fits. An array is several strings drawn separately in one row: their
+ *   individually measured widths are summed (kerning across a join never applies).
  * returns: a size in [minSize, size]; minSize wins when even that does not fit
  */
 export function fitFontSize(
-  text: string,
+  text: string | readonly string[],
   size: number,
   weight: number,
   maxWidth: number,
   minSize = 8,
 ): number {
+  const width = (at: number): number =>
+    (typeof text === 'string' ? [text] : text).reduce(
+      (sum, t) => sum + measureText(t, at, weight),
+      0,
+    );
   if (size <= minSize) return minSize;
-  const measured = measureText(text, size, weight);
+  const measured = width(size);
   if (measured <= maxWidth || measured === 0) return size;
   let fitted = Math.max(minSize, Math.floor((size * maxWidth) / measured));
-  while (fitted > minSize && measureText(text, fitted, weight) > maxWidth) fitted--;
+  while (fitted > minSize && width(fitted) > maxWidth) fitted--;
   // Measured widths are rounded, so the linear estimate can land a size short.
-  while (fitted < size && measureText(text, fitted + 1, weight) <= maxWidth) fitted++;
+  while (fitted < size && width(fitted + 1) <= maxWidth) fitted++;
   return fitted;
 }
 
