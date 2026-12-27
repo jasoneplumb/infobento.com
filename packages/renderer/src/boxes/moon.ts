@@ -9,6 +9,7 @@ import type { FrameBuffer } from '../index.js';
 import type { LayoutBox, MoonBoxConfig } from '@infobento/core';
 import type { FontMetrics } from '../font-metrics.js';
 import { drawText, setPixel, GRAY_LIGHT } from '../draw.js';
+import { drawHeroBeside, isWide } from '../wide.js';
 import { drawBoxHeader } from './header.js';
 
 /**
@@ -141,7 +142,13 @@ const MOON_BITMAP_SIZE = 20;
  * intent: Draw a 20x20 moon phase bitmap at (x, y)
  * method: Row by row, bit by bit, MSB=leftmost pixel (bit 19 of a 20-bit value)
  */
-function drawMoonBitmap(fb: FrameBuffer, x: number, y: number, phaseIndex: number): void {
+function drawMoonBitmap(
+  fb: FrameBuffer,
+  x: number,
+  y: number,
+  phaseIndex: number,
+  scale = 1,
+): void {
   const bitmap = MOON_BITMAPS[phaseIndex];
   if (!bitmap) return;
 
@@ -149,8 +156,11 @@ function drawMoonBitmap(fb: FrameBuffer, x: number, y: number, phaseIndex: numbe
     const rowData = bitmap[row];
     if (rowData == null) continue;
     for (let col = 0; col < MOON_BITMAP_SIZE; col++) {
-      if (rowData & (1 << (MOON_BITMAP_SIZE - 1 - col))) {
-        setPixel(fb, x + col, y + row);
+      if (!(rowData & (1 << (MOON_BITMAP_SIZE - 1 - col)))) continue;
+      for (let dy = 0; dy < scale; dy++) {
+        for (let dx = 0; dx < scale; dx++) {
+          setPixel(fb, x + col * scale + dx, y + row * scale + dy);
+        }
       }
     }
   }
@@ -177,13 +187,40 @@ export function renderMoonBox(
   const phase = moonPhase(now);
   const { index, name, illumination } = moonPhaseName(phase);
 
-  // Phase bitmap — vertically centered relative to text lines
+  // Phase bitmap — an integer multiple of the 20 px native bitmap that fits the
+  // two-line text block, so the moon keeps pace with the font size.
+  const textBlock = 2 * metrics.bodySize + 3;
+  // …and takes at most 30 % of the content width, so a narrow box keeps room
+  // for the text and the bitmap never crosses the box edge.
+  const maxScaleForWidth = Math.floor(((width - metrics.pad * 2) * 0.3) / MOON_BITMAP_SIZE);
+  const scale = Math.max(1, Math.min(Math.floor(textBlock / MOON_BITMAP_SIZE), maxScaleForWidth));
+  const bitmapSize = MOON_BITMAP_SIZE * scale;
   const bitmapX = x + metrics.pad;
   const bitmapY = cy;
 
+  // Wide box: the illumination becomes a hero value at the right, beside the name.
+  // Its detail column is two body *lines* (line height, not font size, so it is
+  // taller than the stacked text block); the band must hold both.
+  const contentWidth = width - metrics.pad * 2;
+  const band = Math.max(textBlock, 2 * metrics.bodyLineHeight);
+  if (isWide(contentWidth, metrics) && cy + band <= y + height - metrics.pad) {
+    drawMoonBitmap(fb, bitmapX, cy + Math.floor((band - bitmapSize) / 2), index, scale);
+    drawHeroBeside(
+      fb,
+      bitmapX + bitmapSize + metrics.pad,
+      cy,
+      contentWidth - bitmapSize - metrics.pad,
+      band,
+      `${String(illumination)}%`,
+      [{ text: name, emphasis: true }, { text: 'illuminated' }],
+      metrics,
+    );
+    return;
+  }
+
   // Phase name and illumination to the right of bitmap
-  const textX = x + metrics.pad + MOON_BITMAP_SIZE + metrics.pad;
-  const textMaxW = width - metrics.pad * 2 - MOON_BITMAP_SIZE - metrics.pad;
+  const textX = x + metrics.pad + bitmapSize + metrics.pad;
+  const textMaxW = width - metrics.pad * 2 - bitmapSize - metrics.pad;
   let textBottom = cy;
   if (textMaxW > 0) {
     drawText(fb, textX, cy, name, textMaxW, undefined, metrics.bodySize, metrics.weight);
@@ -206,8 +243,8 @@ export function renderMoonBox(
 
   // Center bitmap vertically relative to the text block
   const textHeight = textBottom - bitmapY;
-  const bitmapOffset = Math.max(0, Math.floor((textHeight - MOON_BITMAP_SIZE) / 2));
-  drawMoonBitmap(fb, bitmapX, bitmapY + bitmapOffset, index);
+  const bitmapOffset = Math.max(0, Math.floor((textHeight - bitmapSize) / 2));
+  drawMoonBitmap(fb, bitmapX, bitmapY + bitmapOffset, index, scale);
 
-  cy = Math.max(bitmapY + MOON_BITMAP_SIZE, textBottom) + 2;
+  cy = Math.max(bitmapY + bitmapSize, textBottom) + 2;
 }

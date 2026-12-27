@@ -10,6 +10,7 @@ import type { LayoutBox, UVBoxConfig } from '@infobento/core';
 import type { FontMetrics } from '../font-metrics.js';
 import { drawText, drawTextWrapped, drawHeroText, GRAY_DARK, GRAY_LIGHT } from '../draw.js';
 import { drawBoxHeader } from './header.js';
+import { drawHeroBeside, wideBand } from '../wide.js';
 
 /**
  * intent: Render a complete UV bento box into the frame buffer
@@ -40,6 +41,28 @@ export function renderUVBox(
   }
 
   const uvStr = String(config.data.uvIndex);
+
+  // Wide box: band and city sit beside a hero grown to the stack's height.
+  const band = wideBand(
+    contentWidth,
+    metrics.heroSize + 2 + metrics.bodySize,
+    contentEnd - cy,
+    metrics,
+  );
+  if (band > 0) {
+    drawHeroBeside(
+      fb,
+      cx,
+      cy,
+      contentWidth,
+      band,
+      uvStr,
+      [{ text: config.data.category, emphasis: true }, { text: config.city }],
+      metrics,
+    );
+    return;
+  }
+
   drawHeroText(fb, cx, cy, uvStr, contentWidth, GRAY_DARK, metrics.heroSize, metrics.headingWeight);
 
   // Band label beside the hero number, wrapped — "Very High" needs two lines

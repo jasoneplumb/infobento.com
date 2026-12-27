@@ -10,6 +10,7 @@ import type { LayoutBox, WeatherBoxConfig } from '@infobento/core';
 import type { FontMetrics } from '../font-metrics.js';
 import { drawText, drawTextWrapped, drawHeroText, GRAY_DARK, GRAY_LIGHT } from '../draw.js';
 import { drawBoxHeader } from './header.js';
+import { drawHeroBeside, wideBand } from '../wide.js';
 
 /**
  * intent: Render a complete weather bento box into the frame buffer
@@ -60,6 +61,27 @@ function renderWeatherData(
 
   // Hero temperature (e.g., "62°")
   const tempStr = `${Math.round(data.temperature)}°`;
+
+  // Wide box: condition on one line and H/L beside a hero grown to the stack's
+  // height, rather than a condition stacked one word per line.
+  const band = wideBand(maxWidth, metrics.heroSize + 2 + metrics.bodySize, maxY - cy, metrics);
+  if (band > 0) {
+    drawHeroBeside(
+      fb,
+      x,
+      cy,
+      maxWidth,
+      band,
+      tempStr,
+      [
+        { text: data.condition, emphasis: true },
+        { text: `H:${Math.round(data.high)}° L:${Math.round(data.low)}°` },
+      ],
+      metrics,
+    );
+    return cy + band + metrics.pad;
+  }
+
   drawHeroText(fb, x, cy, tempStr, maxWidth, GRAY_DARK, metrics.heroSize, metrics.headingWeight);
 
   // Condition beside hero text (e.g., "Partly Cloudy")

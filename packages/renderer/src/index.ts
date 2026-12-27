@@ -30,6 +30,7 @@ import {
   GRAY_DARK,
   GRAY_BLACK,
 } from './draw.js';
+import { drawBoxHeader } from './boxes/header.js';
 import { renderTextBox, renderPlaceholderBox } from './boxes/text.js';
 import { renderWeatherBox } from './boxes/weather.js';
 import { renderForecastBox } from './boxes/forecast.js';
@@ -51,6 +52,7 @@ import { renderHolidaysBox } from './boxes/holidays.js';
 import type { FrameBuffer } from './types.js';
 import type { FontMetrics } from './font-metrics.js';
 import { computeFontMetrics } from './font-metrics.js';
+import { isWide } from './wide.js';
 
 // Re-export PNG conversion, types, and font metrics
 export { frameToPng } from './png.js';
@@ -87,10 +89,48 @@ export function createFrameBuffer(
 }
 
 /**
- * intent: Render a single layout box by dispatching to the appropriate box renderer
- * method: Switch on box type, passing FontMetrics to each renderer
+ * intent: Render a single layout box, vertically centring content in any slack
+ * method: Compare the box height to the content-aware minimum (#54); shift the
+ *   content down by half the difference, then dispatch to the type's renderer
  */
 function renderBox(
+  fb: FrameBuffer,
+  layoutBox: LayoutBox,
+  metrics: FontMetrics,
+  showHeaders: boolean,
+): void {
+  // A box the layout made taller than its content needs (weights / leftover
+  // space) would otherwise pile all the slack at the bottom. Centre the content
+  // block in the slack instead; the header, when shown, stays pinned to the top.
+  const minHeight = computeMinHeight(
+    layoutBox.box,
+    layoutBox.width - metrics.pad * 2,
+    metrics,
+    showHeaders,
+  );
+  const slack = minHeight === null ? 0 : layoutBox.height - minHeight;
+  if (slack < 2) {
+    renderBoxContent(fb, layoutBox, metrics, showHeaders);
+    return;
+  }
+  const headerHeight = showHeaders ? metrics.bodySize + metrics.pad : 0;
+  const shift = headerHeight + Math.floor(slack / 2);
+  if (showHeaders) drawBoxHeader(fb, layoutBox, metrics);
+  // The shifted box keeps its original bottom edge, so a hint that undershoots
+  // a renderer's real height never clips: the content has at least min height.
+  renderBoxContent(
+    fb,
+    { ...layoutBox, y: layoutBox.y + shift, height: layoutBox.height - shift },
+    metrics,
+    false,
+  );
+}
+
+/**
+ * intent: Dispatch a laid-out box to its type's renderer
+ * method: Switch on box type, passing FontMetrics to each renderer
+ */
+function renderBoxContent(
   fb: FrameBuffer,
   layoutBox: LayoutBox,
   metrics: FontMetrics,
@@ -217,13 +257,23 @@ function computeMinHeight(
     return shell(metrics.heroSize + 2 + metrics.bodySize);
   }
   if (box.type === 'date') {
-    return shell(2 * metrics.bodySize + 5 + metrics.heroSize + Math.max(metrics.bodySize, 5));
+    // The year-progress row is opt-in (#170); reserve it only when it is drawn.
+    const progress =
+      box.config?.type === 'date' && box.config.showYearProgress === true
+        ? Math.max(metrics.bodySize, 5)
+        : 0;
+    return shell(2 * metrics.bodySize + 5 + metrics.heroSize + progress);
   }
   if (box.type === 'moon') {
-    return shell(Math.max(20, 2 * metrics.bodySize + 3));
+    // The wide layout's detail column is two body *lines*, taller than the stacked block.
+    const stacked = Math.max(20, 2 * metrics.bodySize + 3);
+    return shell(isWide(bodyWidth, metrics) ? Math.max(stacked, 2 * lineH) : stacked);
   }
   if (box.type === 'sun') {
-    return shell(3 * metrics.bodySize + 2 * metrics.rowGap);
+    // The wide layout is one label over a hero value, which can be taller than three rows.
+    const stacked = 3 * metrics.bodySize + 2 * metrics.rowGap;
+    const columns = metrics.bodySize + 2 + metrics.heroSize;
+    return shell(isWide(bodyWidth, metrics) ? Math.max(stacked, columns) : stacked);
   }
   if (box.type === 'aqi') {
     return shell(metrics.heroSize + 2 + metrics.bodySize);

@@ -9,6 +9,8 @@ import type { FrameBuffer } from '../index.js';
 import type { LayoutBox, StocksBoxConfig } from '@infobento/core';
 import type { FontMetrics } from '../font-metrics.js';
 import { drawText, drawHeroText, GRAY_DARK, GRAY_LIGHT } from '../draw.js';
+import { measureText } from '../ttf-font.js';
+import { fitFontSize, heroInk, wideBand } from '../wide.js';
 import { drawBoxHeader } from './header.js';
 
 /**
@@ -21,6 +23,78 @@ function formatChange(change: number, changePercent: number, duration?: string):
   const sign = change >= 0 ? '+' : '';
   const base = `${sign}${change.toFixed(2)} (${sign}${changePercent.toFixed(2)}%)`;
   return duration ? `${base} \u00b7 ${duration}` : base;
+}
+
+/**
+ * intent: Wide box — symbol at the left and price at the right of one hero row,
+ *   with the change line beneath, the block centred in the stack's height
+ * method: The hero row scales to the stack's height but never past the width
+ *   (symbol + price + a pad gap), so it spans a full-width row
+ * returns: false, drawing nothing, when symbol and price cannot share the row
+ *   even at half the stacked hero size (the caller then stacks them)
+ */
+function renderWide(
+  fb: FrameBuffer,
+  x: number,
+  y: number,
+  maxWidth: number,
+  stackHeight: number,
+  config: StocksBoxConfig,
+  data: NonNullable<StocksBoxConfig['data']>,
+  metrics: FontMetrics,
+): boolean {
+  const priceStr = data.price.toFixed(2);
+  const changeStr = formatChange(data.change, data.changePercent, config.duration);
+  const changeGap = metrics.rowGap;
+  const rowWidth = maxWidth - metrics.pad;
+  // Symbol and price are drawn separately, so their widths are fitted summed.
+  const heroSize = fitFontSize(
+    [config.symbol, priceStr],
+    stackHeight - metrics.bodySize - changeGap,
+    metrics.headingWeight,
+    rowWidth,
+    Math.round(metrics.heroSize / 2),
+  );
+  const symbolWidth = measureText(config.symbol, heroSize, metrics.headingWeight);
+  if (symbolWidth + measureText(priceStr, heroSize, metrics.headingWeight) > rowWidth) {
+    return false;
+  }
+  const ink = heroInk(heroSize);
+  const inkTop =
+    y + Math.max(0, Math.floor((stackHeight - ink.ink - changeGap - metrics.bodySize) / 2));
+
+  drawHeroText(
+    fb,
+    x,
+    inkTop - ink.top,
+    config.symbol,
+    maxWidth,
+    GRAY_DARK,
+    heroSize,
+    metrics.headingWeight,
+  );
+  const priceWidth = measureText(priceStr, heroSize, metrics.headingWeight);
+  drawHeroText(
+    fb,
+    x + maxWidth - priceWidth,
+    inkTop - ink.top,
+    priceStr,
+    priceWidth,
+    GRAY_DARK,
+    heroSize,
+    metrics.headingWeight,
+  );
+  drawText(
+    fb,
+    x,
+    inkTop + ink.ink + changeGap,
+    changeStr,
+    maxWidth,
+    GRAY_LIGHT,
+    metrics.bodySize,
+    metrics.weight,
+  );
+  return true;
 }
 
 /**
@@ -41,15 +115,48 @@ export function renderStocksBox(
   // Header: icon + label
   if (showHeaders) cy = drawBoxHeader(fb, layout, metrics);
 
+  const contentWidth = width - metrics.pad * 2;
+  if (contentWidth <= 0) return;
+
+  // The wide row needs one hero line plus the change line; a squeezed box gets
+  // whatever height is left.
+  const band = config.data
+    ? wideBand(
+        contentWidth,
+        metrics.heroSize + 2 + metrics.heroSize + 4 + metrics.bodySize,
+        y + height - metrics.pad - cy,
+        metrics,
+        metrics.heroSize + metrics.rowGap + metrics.bodySize,
+      )
+    : 0;
+  if (
+    config.data &&
+    band > 0 &&
+    renderWide(fb, x + metrics.pad, cy, contentWidth, band, config, config.data, metrics)
+  ) {
+    return;
+  }
+
+  // A hero string wider than the box would run across the divider, so it
+  // shrinks (down to half size) to fit the content width.
+  const heroFont = (text: string): number =>
+    fitFontSize(
+      text,
+      metrics.heroSize,
+      metrics.headingWeight,
+      contentWidth,
+      Math.round(metrics.heroSize / 2),
+    );
+
   // Hero symbol (e.g. "AAPL")
   drawHeroText(
     fb,
     x + metrics.pad,
     cy,
     config.symbol,
-    undefined,
+    contentWidth,
     GRAY_DARK,
-    metrics.heroSize,
+    heroFont(config.symbol),
     metrics.headingWeight,
   );
   cy += metrics.heroSize + 2;
@@ -63,9 +170,9 @@ export function renderStocksBox(
         x + metrics.pad,
         cy,
         priceStr,
-        undefined,
+        contentWidth,
         GRAY_DARK,
-        metrics.heroSize,
+        heroFont(priceStr),
         metrics.headingWeight,
       );
       cy += metrics.heroSize + 4;

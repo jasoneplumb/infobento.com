@@ -12,6 +12,7 @@ import type { LayoutBox, HolidaysBoxConfig } from '@infobento/core';
 import type { FontMetrics } from '../font-metrics.js';
 import { drawText, drawTextWrapped, drawHeroText, GRAY_DARK, GRAY_LIGHT } from '../draw.js';
 import { drawBoxHeader } from './header.js';
+import { drawHeroBeside, wideBand } from '../wide.js';
 import { daysUntilLocalMidnight } from '../days-until.js';
 
 /**
@@ -74,6 +75,28 @@ export function renderHolidaysBox(
   }
 
   const days = daysUntilHoliday(config.data.date, now);
+
+  // Wide box: "days" and the holiday name sit beside a hero grown to the
+  // stack's height.
+  const band = wideBand(
+    contentWidth,
+    metrics.heroSize + 2 + metrics.bodySize,
+    contentEnd - cy,
+    metrics,
+  );
+  if (band > 0) {
+    drawHeroBeside(
+      fb,
+      cx,
+      cy,
+      contentWidth,
+      band,
+      days === 0 ? 'Today' : String(days),
+      [{ text: days === 0 ? '' : 'days' }, { text: config.data.name, emphasis: true }],
+      metrics,
+    );
+    return;
+  }
 
   // drawHeroText takes a maxWidth but no maxHeight — it blits unconditionally —
   // so the caller has to bound it. Without this a box shorter than heroSize
