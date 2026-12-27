@@ -69,7 +69,9 @@ export function drawForecastRows(
   let cy = y;
 
   for (const row of rows) {
-    if (cy + metrics.bodySize > maxY) return;
+    // Rows are drawn at the fitted `size`, so that is what has to fit above maxY
+    // (the pitch stays bodySize + rowGap to match the content-aware height hint).
+    if (cy + size > maxY) return;
     drawText(fb, x, cy, row.lead, leadWidth, GRAY_LIGHT, size, metrics.weight);
     if (valueRoom > 0) {
       drawText(

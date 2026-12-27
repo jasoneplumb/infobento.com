@@ -9,6 +9,7 @@ import type { BentoConfig } from '@infobento/core';
 import { render, createFrameBuffer, computeFontMetrics } from './index.js';
 import type { FrameBuffer } from './types.js';
 import { drawHeroBeside } from './wide.js';
+import { drawForecastRows } from './boxes/forecast-rows.js';
 import { belowCaptionFont } from './boxes/qr.js';
 
 const metrics = computeFontMetrics(30, 600);
@@ -121,6 +122,25 @@ describe('wide layouts keep their content inside the box padding', () => {
       );
     });
   }
+});
+
+describe('drawForecastRows overflow guard', () => {
+  it('draws a row that fits at the shrunk font even though it would not at the body size', () => {
+    const fb = createFrameBuffer({ widthPx: 800, heightPx: 480, deviceId: 'test' });
+    const rows = [1, 2, 3].map((n) => ({
+      lead: `${String(n)} PM`,
+      value: `4${String(n)}°`,
+      tail: 'Rain',
+    }));
+    const y = 20;
+    const pitch = metrics.bodySize + metrics.rowGap;
+    const shrunk = 8; // a 40 px wide table shrinks to the minimum row font
+    // The third row starts at y + 2*pitch: it fits at 8 px, but not at the 30 px body size.
+    const maxY = y + 2 * pitch + shrunk;
+    drawForecastRows(fb, 10, y, 40, maxY, rows, metrics);
+
+    expect(inkRows(fb, y + 2 * pitch, y + 2 * pitch + shrunk).length).toBeGreaterThan(0);
+  });
 });
 
 describe('belowCaptionFont', () => {
