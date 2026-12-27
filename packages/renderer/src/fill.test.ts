@@ -91,7 +91,7 @@ const TYPES = Object.keys(SAMPLES);
 const ORIGIN = 4;
 
 type Orientation = 'landscape' | 'portrait';
-type Context = 'full' | 'split';
+type Context = 'full' | 'split' | 'last' | 'last-split';
 
 export interface Fill {
   readonly boxW: number;
@@ -123,10 +123,16 @@ export function measureFill(type: string, orientation: Orientation, context: Con
   const sample = SAMPLES[type];
   if (!sample) throw new Error(`no sample for ${type}`);
   const target = { id: 'T', label: type, type, config: sample };
-  const boxes =
-    context === 'full'
-      ? [target, filler('f1'), filler('f2')]
-      : [{ ...target, split: 'left', splitRatio: 43 }, { ...filler('f1'), split: 'right' }, filler('f2')];
+  const left = { ...target, split: 'left', splitRatio: 43 };
+  const right = { ...filler('f2'), split: 'right' };
+  // 'full'/'split' put the target first (its row is exactly its content hint);
+  // 'last*' put it last, where the layout gives it every leftover pixel.
+  const boxes = {
+    full: [target, filler('f1'), filler('f3')],
+    split: [left, { ...right, id: 'f1' }, filler('f3')],
+    last: [filler('f1'), target],
+    'last-split': [filler('f1'), left, right],
+  }[context];
   const fb = render({
     refreshesPerDay: 3,
     width: W,
@@ -139,10 +145,17 @@ export function measureFill(type: string, orientation: Orientation, context: Con
     boxes,
   } as unknown as BentoConfig);
 
+  // The target box is the nth white run down the left interior edge.
+  const targetRow = context.startsWith('last') ? 1 : 0;
+  let originY = ORIGIN;
+  for (let row = 0; row < targetRow; row++) {
+    while (levelAt(fb, ORIGIN, originY) === 0) originY++;
+    while (levelAt(fb, ORIGIN, originY) !== 0) originY++;
+  }
   let boxW = 0;
-  while (ORIGIN + boxW < W && levelAt(fb, ORIGIN + boxW, ORIGIN) === 0) boxW++;
+  while (ORIGIN + boxW < W && levelAt(fb, ORIGIN + boxW, originY) === 0) boxW++;
   let boxH = 0;
-  while (ORIGIN + boxH < H && levelAt(fb, ORIGIN, ORIGIN + boxH) === 0) boxH++;
+  while (originY + boxH < H && levelAt(fb, ORIGIN, originY + boxH) === 0) boxH++;
 
   let minX = Infinity;
   let minY = Infinity;
@@ -150,7 +163,7 @@ export function measureFill(type: string, orientation: Orientation, context: Con
   let maxY = -1;
   for (let y = 0; y < boxH; y++) {
     for (let x = 0; x < boxW; x++) {
-      if (levelAt(fb, ORIGIN + x, ORIGIN + y) === 0) continue;
+      if (levelAt(fb, ORIGIN + x, originY + y) === 0) continue;
       minX = Math.min(minX, x);
       maxX = Math.max(maxX, x);
       minY = Math.min(minY, y);
@@ -182,8 +195,11 @@ function touches(f: Fill): string[] {
   return out;
 }
 
+/** Each survey renders ~18 full frames; far past vitest's 5 s default. */
+const SURVEY_TIMEOUT_MS = 120_000;
+
 const ORIENTATIONS: Orientation[] = ['landscape', 'portrait'];
-const CONTEXTS: Context[] = ['full', 'split'];
+const CONTEXTS: Context[] = ['full', 'split', 'last', 'last-split'];
 
 describe('box fill (#354)', () => {
   if (process.env.FILL_REPORT === '1') {
@@ -203,7 +219,7 @@ describe('box fill (#354)', () => {
       }
       console.log(lines.join('\n'));
       expect(lines.length).toBeGreaterThan(1);
-    });
+    }, SURVEY_TIMEOUT_MS);
   }
 
   for (const o of ORIENTATIONS) {
@@ -213,7 +229,7 @@ describe('box fill (#354)', () => {
           const f = measureFill(t, o, c);
           expect(f.fillH, `${t} is empty`).toBeGreaterThan(0);
         }
-      });
+      }, SURVEY_TIMEOUT_MS);
     }
   }
 });

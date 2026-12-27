@@ -30,6 +30,7 @@ import {
   GRAY_DARK,
   GRAY_BLACK,
 } from './draw.js';
+import { drawBoxHeader } from './boxes/header.js';
 import { renderTextBox, renderPlaceholderBox } from './boxes/text.js';
 import { renderWeatherBox } from './boxes/weather.js';
 import { renderForecastBox } from './boxes/forecast.js';
@@ -87,10 +88,48 @@ export function createFrameBuffer(
 }
 
 /**
- * intent: Render a single layout box by dispatching to the appropriate box renderer
- * method: Switch on box type, passing FontMetrics to each renderer
+ * intent: Render a single layout box, vertically centring content in any slack
+ * method: Compare the box height to the content-aware minimum (#54); shift the
+ *   content down by half the difference, then dispatch to the type's renderer
  */
 function renderBox(
+  fb: FrameBuffer,
+  layoutBox: LayoutBox,
+  metrics: FontMetrics,
+  showHeaders: boolean,
+): void {
+  // A box the layout made taller than its content needs (weights / leftover
+  // space) would otherwise pile all the slack at the bottom. Centre the content
+  // block in the slack instead; the header, when shown, stays pinned to the top.
+  const minHeight = computeMinHeight(
+    layoutBox.box,
+    layoutBox.width - metrics.pad * 2,
+    metrics,
+    showHeaders,
+  );
+  const slack = minHeight === null ? 0 : layoutBox.height - minHeight;
+  if (slack < 2) {
+    renderBoxContent(fb, layoutBox, metrics, showHeaders);
+    return;
+  }
+  const headerHeight = showHeaders ? metrics.bodySize + metrics.pad : 0;
+  const shift = headerHeight + Math.floor(slack / 2);
+  if (showHeaders) drawBoxHeader(fb, layoutBox, metrics);
+  // The shifted box keeps its original bottom edge, so a hint that undershoots
+  // a renderer's real height never clips: the content has at least min height.
+  renderBoxContent(
+    fb,
+    { ...layoutBox, y: layoutBox.y + shift, height: layoutBox.height - shift },
+    metrics,
+    false,
+  );
+}
+
+/**
+ * intent: Dispatch a laid-out box to its type's renderer
+ * method: Switch on box type, passing FontMetrics to each renderer
+ */
+function renderBoxContent(
   fb: FrameBuffer,
   layoutBox: LayoutBox,
   metrics: FontMetrics,
