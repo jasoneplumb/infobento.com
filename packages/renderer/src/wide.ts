@@ -19,6 +19,13 @@ import { measureText } from './ttf-font.js';
  */
 const WIDE_MIN_EM = 12;
 
+/**
+ * A wide hero may shrink to this share of the stacked hero size so the detail
+ * column keeps its full width in a box that is only just wide (e.g. a 449 px
+ * half split at 920 px); below that the details clip, as in the stacked layout.
+ */
+const MIN_WIDE_HERO_SCALE = 0.5;
+
 /** Share of the content width the hero value may occupy in a wide box. */
 const WIDE_HERO_MAX_SHARE = 0.55;
 
@@ -28,6 +35,24 @@ const WIDE_HERO_MAX_SHARE = 0.55;
  */
 export function isWide(contentWidth: number, metrics: FontMetrics): boolean {
   return contentWidth >= WIDE_MIN_EM * metrics.bodySize;
+}
+
+/**
+ * intent: Height a wide layout may use: the stack's own height, or less in a
+ *   box the layout squeezed below its content hint
+ * returns: the band height, or 0 when the box is not wide or even `minBand`
+ *   (default: the stacked hero size) does not fit
+ */
+export function wideBand(
+  contentWidth: number,
+  stackHeight: number,
+  available: number,
+  metrics: FontMetrics,
+  minBand: number = metrics.heroSize,
+): number {
+  if (!isWide(contentWidth, metrics)) return 0;
+  const band = Math.min(stackHeight, available);
+  return band >= minBand ? band : 0;
 }
 
 /**
@@ -47,6 +72,8 @@ export function fitFontSize(
   if (measured <= maxWidth || measured === 0) return size;
   let fitted = Math.max(minSize, Math.floor((size * maxWidth) / measured));
   while (fitted > minSize && measureText(text, fitted, weight) > maxWidth) fitted--;
+  // Measured widths are rounded, so the linear estimate can land a size short.
+  while (fitted < size && measureText(text, fitted + 1, weight) <= maxWidth) fitted++;
   return fitted;
 }
 
@@ -105,7 +132,7 @@ export function drawHeroBeside(
     Math.max(metrics.heroSize, maxHeight),
     metrics.headingWeight,
     heroRoom,
-    metrics.heroSize,
+    Math.round(metrics.heroSize * MIN_WIDE_HERO_SCALE),
   );
   const heroWidth = measureText(heroText, heroSize, metrics.headingWeight);
   const ink = heroInk(heroSize);

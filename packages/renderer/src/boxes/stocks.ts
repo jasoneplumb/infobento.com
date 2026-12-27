@@ -10,7 +10,7 @@ import type { LayoutBox, StocksBoxConfig } from '@infobento/core';
 import type { FontMetrics } from '../font-metrics.js';
 import { drawText, drawHeroText, GRAY_DARK, GRAY_LIGHT } from '../draw.js';
 import { measureText } from '../ttf-font.js';
-import { fitFontSize, heroInk, isWide } from '../wide.js';
+import { fitFontSize, heroInk, wideBand } from '../wide.js';
 import { drawBoxHeader } from './header.js';
 
 /**
@@ -30,6 +30,8 @@ function formatChange(change: number, changePercent: number, duration?: string):
  *   with the change line beneath, the block centred in the stack's height
  * method: The hero row scales to the stack's height but never past the width
  *   (symbol + price + a pad gap), so it spans a full-width row
+ * returns: false, drawing nothing, when symbol and price cannot share the row
+ *   even at half the stacked hero size (the caller then stacks them)
  */
 function renderWide(
   fb: FrameBuffer,
@@ -40,17 +42,21 @@ function renderWide(
   config: StocksBoxConfig,
   data: NonNullable<StocksBoxConfig['data']>,
   metrics: FontMetrics,
-): void {
+): boolean {
   const priceStr = data.price.toFixed(2);
   const changeStr = formatChange(data.change, data.changePercent, config.duration);
   const changeGap = metrics.rowGap;
+  const rowWidth = maxWidth - metrics.pad;
   const heroSize = fitFontSize(
     `${config.symbol}${priceStr}`,
     stackHeight - metrics.bodySize - changeGap,
     metrics.headingWeight,
-    maxWidth - metrics.pad,
-    metrics.heroSize,
+    rowWidth,
+    Math.round(metrics.heroSize / 2),
   );
+  if (measureText(`${config.symbol}${priceStr}`, heroSize, metrics.headingWeight) > rowWidth) {
+    return false;
+  }
   const ink = heroInk(heroSize);
   const inkTop =
     y + Math.max(0, Math.floor((stackHeight - ink.ink - changeGap - metrics.bodySize) / 2));
@@ -86,6 +92,7 @@ function renderWide(
     metrics.bodySize,
     metrics.weight,
   );
+  return true;
 }
 
 /**
@@ -109,13 +116,22 @@ export function renderStocksBox(
   const contentWidth = width - metrics.pad * 2;
   if (contentWidth <= 0) return;
 
-  const stackHeight = metrics.heroSize + 2 + metrics.heroSize + 4 + metrics.bodySize;
+  // The wide row needs one hero line plus the change line; a squeezed box gets
+  // whatever height is left.
+  const band = config.data
+    ? wideBand(
+        contentWidth,
+        metrics.heroSize + 2 + metrics.heroSize + 4 + metrics.bodySize,
+        y + height - metrics.pad - cy,
+        metrics,
+        metrics.heroSize + metrics.rowGap + metrics.bodySize,
+      )
+    : 0;
   if (
     config.data &&
-    isWide(contentWidth, metrics) &&
-    cy + stackHeight <= y + height - metrics.pad
+    band > 0 &&
+    renderWide(fb, x + metrics.pad, cy, contentWidth, band, config, config.data, metrics)
   ) {
-    renderWide(fb, x + metrics.pad, cy, contentWidth, stackHeight, config, config.data, metrics);
     return;
   }
 

@@ -8,7 +8,7 @@ import type { FrameBuffer } from '../index.js';
 import type { LayoutBox, DateBoxConfig } from '@infobento/core';
 import type { FontMetrics } from '../font-metrics.js';
 import { drawText, drawHeroText, drawRect, setPixel, GRAY_DARK, GRAY_LIGHT } from '../draw.js';
-import { drawHeroBeside, fitFontSize, isWide } from '../wide.js';
+import { drawHeroBeside, fitFontSize, wideBand } from '../wide.js';
 import { drawBoxHeader } from './header.js';
 
 const DAYS_OF_WEEK = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
@@ -85,18 +85,22 @@ export function renderDateBox(
 
   // Wide box: day and month sit beside a hero day number grown to the stack's
   // height. The opt-in year-progress row keeps the stacked layout.
-  const stackHeight = 2 * metrics.bodySize + 5 + metrics.heroSize;
-  if (
-    config.showYearProgress !== true &&
-    isWide(contentWidth, metrics) &&
-    cy + stackHeight <= contentEnd
-  ) {
+  const band =
+    config.showYearProgress === true
+      ? 0
+      : wideBand(
+          contentWidth,
+          2 * metrics.bodySize + 5 + metrics.heroSize,
+          contentEnd - cy,
+          metrics,
+        );
+  if (band > 0) {
     drawHeroBeside(
       fb,
       x + metrics.pad,
       cy,
       contentWidth,
-      stackHeight,
+      band,
       String(dayNum),
       [
         { text: dayName, emphasis: true },

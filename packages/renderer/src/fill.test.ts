@@ -199,6 +199,28 @@ function touches(f: Fill): string[] {
   return out;
 }
 
+/** Box types with a wide layout (hero beside details, columns, spread rows). */
+const WIDE_TYPES = [
+  'weather',
+  'forecast',
+  'forecast3d',
+  'countdown',
+  'stocks',
+  'date',
+  'moon',
+  'sun',
+  'aqi',
+  'uv',
+  'pollen',
+  'holidays',
+];
+
+/** Soft floor for ink width / box width in a full-width row (measured 0.84–0.94). */
+const WIDE_MIN_FILL_H = 0.75;
+
+/** Largest top-vs-bottom free-space difference in a stretched row (measured ≤ 27 px). */
+const MAX_VERTICAL_IMBALANCE = 35;
+
 /** Each survey renders ~18 full frames; far past vitest's 5 s default. */
 const SURVEY_TIMEOUT_MS = 120_000;
 
@@ -235,11 +257,26 @@ describe('box fill (#354)', () => {
   for (const o of ORIENTATIONS) {
     for (const c of CONTEXTS) {
       it(
-        `draws something inside every box type (${o}, ${c})`,
+        `keeps every box type inside its box and uses its width (${o}, ${c})`,
         () => {
           for (const t of TYPES) {
             const f = measureFill(t, o, c);
-            expect(f.fillH, `${t} is empty`).toBeGreaterThan(0);
+            const where = `${t} ${o}/${c} ${JSON.stringify(f)}`;
+            expect(f.fillH, `empty: ${where}`).toBeGreaterThan(0);
+            // No content within 1 px of a box edge (never clipped or flush).
+            expect(touches(f), `touches an edge: ${where}`).toEqual([]);
+            // Full-width rows: the types with a wide layout use most of the width.
+            if (c === 'full' || c === 'last') {
+              if (WIDE_TYPES.includes(t)) {
+                expect(f.fillH, `underfilled: ${where}`).toBeGreaterThanOrEqual(WIDE_MIN_FILL_H);
+              }
+            }
+            // Stretched rows: slack is shared, not piled at the bottom.
+            if (c === 'last' || c === 'last-split') {
+              expect(Math.abs(f.top - f.bottom), `unbalanced: ${where}`).toBeLessThanOrEqual(
+                MAX_VERTICAL_IMBALANCE,
+              );
+            }
           }
         },
         SURVEY_TIMEOUT_MS,
