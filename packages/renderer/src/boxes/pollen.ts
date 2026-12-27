@@ -13,6 +13,7 @@ import type { LayoutBox, PollenBoxConfig } from '@infobento/core';
 import type { FontMetrics } from '../font-metrics.js';
 import { drawText, drawTextWrapped, drawHeroText, GRAY_DARK, GRAY_LIGHT } from '../draw.js';
 import { drawBoxHeader } from './header.js';
+import { drawHeroBeside, isWide } from '../wide.js';
 
 /**
  * intent: Render a complete pollen bento box into the frame buffer
@@ -52,6 +53,25 @@ export function renderPollenBox(
   }
 
   const countStr = String(config.data.count);
+
+  // Wide box: level and allergen sit beside a hero grown to the stack's height.
+  if (isWide(contentWidth, metrics)) {
+    drawHeroBeside(
+      fb,
+      cx,
+      cy,
+      contentWidth,
+      Math.min(metrics.heroSize + 2 + metrics.bodySize, contentEnd - cy),
+      countStr,
+      [
+        { text: config.data.level, emphasis: true },
+        { text: `${config.data.allergen} · ${config.city}` },
+      ],
+      metrics,
+    );
+    return;
+  }
+
   drawHeroText(
     fb,
     cx,

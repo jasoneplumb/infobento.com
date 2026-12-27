@@ -10,6 +10,7 @@ import type { LayoutBox, CountdownBoxConfig } from '@infobento/core';
 import type { FontMetrics } from '../font-metrics.js';
 import { drawText, drawHeroText, GRAY_DARK, GRAY_LIGHT } from '../draw.js';
 import { drawBoxHeader } from './header.js';
+import { drawHeroBeside, isWide } from '../wide.js';
 import { daysUntilLocalMidnight } from '../days-until.js';
 
 /**
@@ -42,6 +43,25 @@ export function renderCountdownBox(
   // Calculate days remaining
   const days = daysUntil(config.targetDate, now);
   const daysStr = String(days);
+
+  // Wide box: "days to" and the label sit beside a hero grown to the stack's height.
+  const contentWidth = width - metrics.pad * 2;
+  const stackHeight = metrics.heroSize + 2 + metrics.bodySize;
+  if (isWide(contentWidth, metrics) && cy + stackHeight <= y + height - metrics.pad) {
+    drawHeroBeside(
+      fb,
+      x + metrics.pad,
+      cy,
+      contentWidth,
+      stackHeight,
+      daysStr,
+      days === 0
+        ? [{ text: 'PAST' }]
+        : [{ text: 'days to' }, { text: config.label, emphasis: true }],
+      metrics,
+    );
+    return;
+  }
 
   // Hero day count
   drawHeroText(

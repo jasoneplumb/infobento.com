@@ -256,7 +256,12 @@ function computeMinHeight(
     return shell(metrics.heroSize + 2 + metrics.bodySize);
   }
   if (box.type === 'date') {
-    return shell(2 * metrics.bodySize + 5 + metrics.heroSize + Math.max(metrics.bodySize, 5));
+    // The year-progress row is opt-in (#170); reserve it only when it is drawn.
+    const progress =
+      box.config?.type === 'date' && box.config.showYearProgress === true
+        ? Math.max(metrics.bodySize, 5)
+        : 0;
+    return shell(2 * metrics.bodySize + 5 + metrics.heroSize + progress);
   }
   if (box.type === 'moon') {
     return shell(Math.max(20, 2 * metrics.bodySize + 3));

@@ -1,0 +1,135 @@
+/**
+ * Intent: Shared layout helpers for boxes much wider than their content is tall (#354)
+ * Context: Hero boxes (aqi, uv, pollen, holidays, countdown, weather, …) stack a
+ *   hero value over a detail line, which leaves a wide box empty on the right.
+ *   In a wide box the details move beside the hero and the hero grows into the
+ *   height the stack used to take.
+ * Pattern: Pure functions — measure with the shared font, draw into the frame buffer
+ */
+
+import type { FrameBuffer } from './types.js';
+import type { FontMetrics } from './font-metrics.js';
+import { drawText, drawHeroText, GRAY_DARK, GRAY_LIGHT } from './draw.js';
+import { measureText } from './ttf-font.js';
+
+/**
+ * A box is "wide" once its content width reaches this many body-font sizes:
+ * 12 em is ~360 px at 30 px type, which keeps half-width landscape splits
+ * (≈ 10 em) and portrait splits (≈ 5 em) stacked while full-width rows go wide.
+ */
+const WIDE_MIN_EM = 12;
+
+/** Share of the content width the hero value may occupy in a wide box. */
+const WIDE_HERO_MAX_SHARE = 0.55;
+
+/**
+ * intent: Decide whether a box has room to put details beside its hero value
+ * returns: true when the content width is at least WIDE_MIN_EM body sizes
+ */
+export function isWide(contentWidth: number, metrics: FontMetrics): boolean {
+  return contentWidth >= WIDE_MIN_EM * metrics.bodySize;
+}
+
+/**
+ * intent: Largest font size not above `size` at which `text` fits `maxWidth`
+ * method: Scale linearly, then step down past rounding until the measured width fits
+ * returns: a size in [minSize, size]; minSize wins when even that does not fit
+ */
+export function fitFontSize(
+  text: string,
+  size: number,
+  weight: number,
+  maxWidth: number,
+  minSize = 8,
+): number {
+  if (size <= minSize) return minSize;
+  const measured = measureText(text, size, weight);
+  if (measured <= maxWidth || measured === 0) return size;
+  let fitted = Math.max(minSize, Math.floor((size * maxWidth) / measured));
+  while (fitted > minSize && measureText(text, fitted, weight) > maxWidth) fitted--;
+  return fitted;
+}
+
+/** One body-font line of a hero's detail column; light grey unless `emphasis`. */
+export interface DetailLine {
+  readonly text: string;
+  readonly emphasis?: boolean;
+}
+
+/** Inter metrics, in em: ascender line and digit/capital height (glyph ink starts below the ascender gap). */
+const ASCENDER_EM = 0.969;
+const CAP_HEIGHT_EM = 0.727;
+
+/**
+ * intent: Draw a hero value with its detail lines beside it, both centred in the box's content band
+ * method: Hero grows to `maxHeight` (the stack's old height) but never past
+ *   WIDE_HERO_MAX_SHARE of the width, with its digits (not its text box)
+ *   centred in the band. The detail block hangs off the right edge so a
+ *   full-width row is used end to end instead of clustering at the left.
+ * returns: the drawn hero font size
+ */
+export function drawHeroBeside(
+  fb: FrameBuffer,
+  x: number,
+  y: number,
+  maxWidth: number,
+  maxHeight: number,
+  heroText: string,
+  details: readonly DetailLine[],
+  metrics: FontMetrics,
+): number {
+  const shown = details.filter((d) => d.text !== '');
+  const detailWidth = Math.max(
+    0,
+    ...shown.map((d) => measureText(d.text, metrics.bodySize, metrics.weight)),
+  );
+  // The hero grows into the stack's height, but must leave the widest detail
+  // line its full width (down to the stacked hero size, below which it clips).
+  const heroRoom = Math.min(
+    Math.floor(maxWidth * WIDE_HERO_MAX_SHARE),
+    maxWidth - metrics.pad - detailWidth,
+  );
+  const heroSize = fitFontSize(
+    heroText,
+    Math.max(metrics.heroSize, maxHeight),
+    metrics.headingWeight,
+    heroRoom,
+    metrics.heroSize,
+  );
+  const heroWidth = measureText(heroText, heroSize, metrics.headingWeight);
+  const inkTopGap = Math.round((ASCENDER_EM - CAP_HEIGHT_EM) * heroSize);
+  const centred = Math.round((maxHeight - CAP_HEIGHT_EM * heroSize) / 2) - inkTopGap;
+  drawHeroText(
+    fb,
+    x,
+    y + Math.max(centred, -inkTopGap),
+    heroText,
+    maxWidth,
+    GRAY_DARK,
+    heroSize,
+    metrics.headingWeight,
+  );
+
+  const room = maxWidth - heroWidth - metrics.pad;
+  if (room <= 0 || shown.length === 0) return heroSize;
+
+  const blockWidth = Math.min(room, detailWidth);
+  const columnX = x + maxWidth - blockWidth;
+  const columnWidth = blockWidth;
+  const blockHeight = shown.length * metrics.bodyLineHeight;
+  let ly = y + Math.max(0, Math.floor((maxHeight - blockHeight) / 2));
+  for (const line of shown) {
+    drawText(
+      fb,
+      columnX,
+      ly,
+      line.text,
+      columnWidth,
+      line.emphasis === true ? GRAY_DARK : GRAY_LIGHT,
+      metrics.bodySize,
+      metrics.weight,
+    );
+    ly += metrics.bodyLineHeight;
+  }
+  return heroSize;
+}
