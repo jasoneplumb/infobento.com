@@ -70,10 +70,9 @@ describe('parseBoxDataRequest', () => {
     );
   });
 
-  it('requires a two-letter country code for holidays', () => {
-    expect(keyOf('holidays', { country: ' gb ' })).toBe('holidays:GB');
-    expect(errorOf('holidays', {})).toBe('Invalid or missing country');
-    expect(errorOf('holidays', { country: 'GBR' })).toBe('Invalid or missing country');
-    expect(errorOf('holidays', { country: '../' })).toBe('Invalid or missing country');
+  // The pre-#358 `country` parameter is gone: only the editor called this
+  // route, and it sends a location now.
+  it('no longer accepts a country code for holidays', () => {
+    expect(errorOf('holidays', { country: 'GB' })).toBe('Invalid or missing location');
   });
 });

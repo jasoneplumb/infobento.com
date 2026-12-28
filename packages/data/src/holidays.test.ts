@@ -95,10 +95,11 @@ describe('fetchNextPublicHoliday', () => {
     expect(await fetchNextPublicHoliday('  ')).toBeNull();
   });
 
-  // `web` imports this function and calls it directly from the browser, so the
-  // API's Zod layer is not on that path — the URL-safety check has to live here
-  // too. A code containing path characters would otherwise be interpolated
-  // verbatim and reach a different endpoint on date.nager.at.
+  // The code reaching this function is not always schema-checked: on the
+  // location path (#358) it is whatever Nominatim's response says, so the
+  // URL-safety check has to live here. A code containing path characters would
+  // otherwise be interpolated verbatim and reach a different endpoint on
+  // date.nager.at.
   it.each(['GB/../../v2/Other', 'GB/', '../etc/passwd', 'GB?x=1', 'G.B', 'G', 'GBR', 'G1', 'G B'])(
     'refuses to fetch with the unsafe country code %o',
     async (bad) => {

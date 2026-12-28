@@ -19,12 +19,8 @@ import { IDENTIFYING_HEADERS } from './user-agent.js';
 /** ISO 3166-1 alpha-2: exactly two ASCII letters, no URL-significant characters. */
 const COUNTRY_CODE_RE = /^[A-Z]{2}$/;
 
-/**
- * Whether `code` (already trimmed and uppercased) has the ISO 3166-1 alpha-2
- * shape. The single definition every caller validates against, so the editor,
- * the API route and this fetcher cannot disagree.
- */
-export function isValidCountryCode(code: string): boolean {
+/** Whether `code` (already trimmed and uppercased) has the ISO 3166-1 alpha-2 shape. */
+function isValidCountryCode(code: string): boolean {
   return COUNTRY_CODE_RE.test(code);
 }
 

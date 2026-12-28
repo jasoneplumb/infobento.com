@@ -40,11 +40,7 @@ export {
 export { fetchHoroscope, VALID_ZODIAC_SIGNS, type HoroscopeResult } from './horoscope.js';
 export { fetchOnThisDay, VALID_ONTHISDAY_CATEGORIES, type OnThisDayResult } from './onthisday.js';
 export { fetchStocks, isValidStockSymbol, STOCK_RANGE_MAP, type StocksResult } from './stocks.js';
-export {
-  fetchNextPublicHoliday,
-  fetchNextPublicHolidayForLocation,
-  isValidCountryCode,
-} from './holidays.js';
+export { fetchNextPublicHoliday, fetchNextPublicHolidayForLocation } from './holidays.js';
 
 // The SSRF fetch guard is deliberately NOT re-exported here. It imports
 // `node:dns/promises`, and this barrel is consumed by `web` — re-exporting it
