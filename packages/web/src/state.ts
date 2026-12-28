@@ -1192,24 +1192,31 @@ function hydrateBoxes(
 }
 
 /**
- * Holidays rows saved before #358 hold a `countryCode` and no `city`. Give each
- * the location the layout's other rows use (else the last known one; blank is
- * filled by detection, as for any empty location row) and drop the code — the
- * editor writes locations only. Cached `data` belongs to the old country, so it
- * goes too, and the form refetches for the location. Mutates `boxes`.
+ * Holidays rows saved before #358 hold a `countryCode` and no location: they
+ * arrive here with `city` blank (via fromBentoBox) or absent (a localStorage
+ * copy). The schema refuses to save a blank holidays location, so a blank row
+ * is in practice always one of these. Give each the location the incoming rows
+ * use, else the one the editor already knows (the current layout's rows, then
+ * the last location set — the case for a cloud/pairing/import load after
+ * startup detection has run), and drop the code: the editor writes locations
+ * only. Cached `data` belongs to the old country, so it goes too, and the form
+ * refetches for the location. If no location is known anywhere, the row stays
+ * blank until startup detection (ensureLocationDefault) next fills empty
+ * location rows. Mutates `boxes`.
  */
 function migrateCountryCodeHolidays(boxes: EditorBox[]): void {
-  const known =
-    boxes
-      .filter((b) => LOCATION_TYPES.has(b.type))
-      .map((b) => (b.config as { city?: unknown }).city)
-      .find((city): city is string => typeof city === 'string' && city.trim() !== '') ??
-    lastKnownLocation;
-  for (const box of boxes) {
-    if (box.type !== 'holidays') continue;
-    if (typeof (box.config as { city?: unknown }).city === 'string') continue;
-    box.config = { city: known } satisfies HolidaysConfig;
-  }
+  const cityOf = (box: EditorBox): string => {
+    const city = (box.config as { city?: unknown }).city;
+    return typeof city === 'string' ? city.trim() : '';
+  };
+  const blank = boxes.filter((b) => b.type === 'holidays' && cityOf(b) === '');
+  if (blank.length === 0) return;
+  const fromRows = boxes
+    .filter((b) => LOCATION_TYPES.has(b.type))
+    .map(cityOf)
+    .find((c) => c !== '');
+  const city = fromRows ?? getKnownLocation();
+  for (const box of blank) box.config = { city } satisfies HolidaysConfig;
 }
 
 function loadFromLocalStorage(): boolean {

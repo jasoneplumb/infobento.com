@@ -831,6 +831,19 @@ describe('holidays rows from before locations (#358)', () => {
     expect(getBoxes()[1]?.config).toEqual({ city: 'Berlin' });
   });
 
+  // PR #359 review: a cloud/pairing/import load replaces the layout after
+  // startup detection has run, so a holidays-only config must fall back to the
+  // location the editor already knows rather than migrating to a blank row.
+  it("take the current layout's location when the loaded config has no other", () => {
+    setState((s) => {
+      s.boxes = [{ id: 950, type: 'sun', label: 'Sun', config: { city: 'Reykjavik' } }];
+    });
+    const ok = loadConfig({ boxes: [legacyHolidays], refreshesPerDay: 1 });
+    expect(ok).toBe(true);
+    expect(getBoxes()).toHaveLength(1);
+    expect(getBoxes()[0]?.config).toEqual({ city: 'Reykjavik' });
+  });
+
   it('are migrated on a localStorage-shaped (version-2) load too', () => {
     const ok = loadConfig({
       version: 2,

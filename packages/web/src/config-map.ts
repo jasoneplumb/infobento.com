@@ -380,11 +380,10 @@ export function fromBentoBox(box: BentoBox): ExportBox {
       } as StocksConfig;
       break;
     case 'holidays':
-      // A pre-#358 config has a countryCode and no city: leave `city` unset so
-      // state's load migration gives the row a location (and drops the code).
-      config = (
-        typeof cfg?.['city'] === 'string' ? { city: cfg['city'], data: cfg['data'] } : {}
-      ) as HolidaysConfig;
+      // A pre-#358 config has a countryCode and no city. It maps to a blank
+      // location, and state's load migration gives the row one (dropping the
+      // code, which the editor no longer models).
+      config = { city: str(cfg?.['city']), data: cfg?.['data'] } as HolidaysConfig;
       break;
     default:
       config = { _placeholder: '' };

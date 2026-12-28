@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { fetchNextPublicHoliday, fetchNextPublicHolidayForLocation } from './holidays.js';
-import { __setNominatimQueue } from './geocode.js';
+import { __setNominatimQueue, NOMINATIM_MIN_INTERVAL_MS } from './geocode.js';
 import { RateLimitedQueue } from './nominatim-queue.js';
 
 function mockFetch(body: unknown, ok = true): void {
@@ -149,6 +149,11 @@ describe('fetchNextPublicHolidayForLocation', () => {
   beforeEach(() => {
     // Zero-interval queue so tests don't wait a real second between geocodes.
     __setNominatimQueue(new RateLimitedQueue(0));
+  });
+
+  afterEach(() => {
+    // Restore the real pacing so nothing later in the file inherits the stub.
+    __setNominatimQueue(new RateLimitedQueue(NOMINATIM_MIN_INTERVAL_MS));
   });
 
   /** Answer Nominatim with `place` and Nager.Date with `holidays`, by host. */
