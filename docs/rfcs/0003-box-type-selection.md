@@ -442,6 +442,9 @@ and reinforced by the v0.37.0 fixes:
   Open-Meteo, so it adds no _new_ party for a user who already runs weather;
   carbon intensity contacts National Grid ESO (`api.carbonintensity.org.uk`), a
   party neither weather nor marine touches; holidays sends a country code only.
+  _(Amended 2026-12-27, #358: holidays is now configured by location, which is
+  geocoded through Nominatim — the party every location box already uses — and
+  Nager.Date still receives only the resulting country code.)_
 - **RSS is the exception and deserves the caution.** The feed URL is
   user-authored data that the server dereferences, and the fetched content is
   rendered onto a device. Both directions need treating as untrusted: the request
