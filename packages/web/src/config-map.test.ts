@@ -82,14 +82,24 @@ describe('toBentoBox / fromBentoBox round-trip', () => {
   });
 
   // The location is filled in by state's load migration, not invented here.
-  it('holidays: a pre-#358 country-code config maps to a blank city', () => {
+  it("holidays: a pre-#358 country-code config maps to the country's name", () => {
     const out = fromBentoBox({
       id: '7',
       type: 'holidays',
       label: 'Holidays',
       config: { type: 'holidays', countryCode: 'GB' },
     });
-    expect(out.config).toEqual({ city: '' });
+    expect(out.config).toEqual({ city: 'United Kingdom' });
+  });
+
+  it('holidays: a location wins over a legacy code', () => {
+    const out = fromBentoBox({
+      id: '8',
+      type: 'holidays',
+      label: 'Holidays',
+      config: { type: 'holidays', city: 'Berlin', countryCode: 'GB' },
+    });
+    expect(out.config).toEqual({ city: 'Berlin' });
   });
 
   it('preserves split layout markers (side + non-default ratio)', () => {

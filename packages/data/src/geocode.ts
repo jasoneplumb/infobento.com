@@ -1,8 +1,9 @@
 /**
  * Intent: Resolve a free-form location string to coordinates via Nominatim.
  * Context: Every location-parameterized box fetcher (weather, forecast,
- *          forecast3d, sun, aqi, uv, pollen, holidays) geocodes first. All share one process-global rate-limit queue so the union of
- *          callers stays within Nominatim's 1 req/sec policy (RFC 0001 §3).
+ *          forecast3d, sun, aqi, uv, pollen, holidays) geocodes first. All
+ *          share one process-global rate-limit queue so the union of callers
+ *          stays within Nominatim's 1 req/sec policy (RFC 0001 §3).
  * Pattern: Pure `fetch`; returns null on any failure (the resilience primitive).
  */
 

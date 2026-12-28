@@ -1192,31 +1192,53 @@ function hydrateBoxes(
 }
 
 /**
- * Holidays rows saved before #358 hold a `countryCode` and no location: they
- * arrive here with `city` blank (via fromBentoBox) or absent (a localStorage
- * copy). The schema refuses to save a blank holidays location, so a blank row
- * is in practice always one of these. Give each the location the incoming rows
- * use, else the one the editor already knows (the current layout's rows, then
- * the last location set — the case for a cloud/pairing/import load after
- * startup detection has run), and drop the code: the editor writes locations
- * only. Cached `data` belongs to the old country, so it goes too, and the form
- * refetches for the location. If no location is known anywhere, the row stays
- * blank until startup detection (ensureLocationDefault) next fills empty
- * location rows. Mutates `boxes`.
+ * The location a pre-#358 holidays row's country code becomes: the country's
+ * English name ("GB" -> "United Kingdom"), which geocodes back to the same
+ * country, so each row keeps its own country. '' for anything that is not a
+ * known 2-letter region code.
+ */
+export function legacyHolidaysLocation(code: unknown): string {
+  if (typeof code !== 'string') return '';
+  const trimmed = code.trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(trimmed)) return '';
+  return new Intl.DisplayNames(['en'], { type: 'region', fallback: 'none' }).of(trimmed) ?? '';
+}
+
+/**
+ * Holidays rows saved before #358 hold a `countryCode` and no location. Rows
+ * loaded from a device config are converted by fromBentoBox; a localStorage copy
+ * reaches here with the code still on it. Either way a row with a code gets
+ * the country's name as its location (keeping its `data`, which is for that same
+ * country), and the code is dropped: the editor writes locations only.
+ *
+ * A row with neither a location nor a code (the schema refuses to save one, so
+ * this is rare) gets the location the incoming rows use, else the one the
+ * editor already knows: the current layout's rows, then the last location set.
+ * That covers a cloud/pairing/import load after startup detection has run. If
+ * no location is known anywhere, the row stays blank until startup detection
+ * (ensureLocationDefault) next fills empty location rows. Mutates `boxes`.
  */
 function migrateCountryCodeHolidays(boxes: EditorBox[]): void {
   const cityOf = (box: EditorBox): string => {
     const city = (box.config as { city?: unknown }).city;
     return typeof city === 'string' ? city.trim() : '';
   };
-  const blank = boxes.filter((b) => b.type === 'holidays' && cityOf(b) === '');
-  if (blank.length === 0) return;
-  const fromRows = boxes
-    .filter((b) => LOCATION_TYPES.has(b.type))
-    .map(cityOf)
-    .find((c) => c !== '');
-  const city = fromRows ?? getKnownLocation();
-  for (const box of blank) box.config = { city } satisfies HolidaysConfig;
+  let fallback: string | undefined;
+  for (const box of boxes) {
+    if (box.type !== 'holidays' || cityOf(box) !== '') continue;
+    const legacy = box.config as { countryCode?: unknown; data?: HolidaysConfig['data'] };
+    const fromCode = legacyHolidaysLocation(legacy.countryCode);
+    if (fromCode) {
+      box.config = { city: fromCode, ...(legacy.data ? { data: legacy.data } : {}) };
+      continue;
+    }
+    fallback ??=
+      boxes
+        .filter((b) => LOCATION_TYPES.has(b.type))
+        .map(cityOf)
+        .find((c) => c !== '') ?? getKnownLocation();
+    box.config = { city: fallback } satisfies HolidaysConfig;
+  }
 }
 
 function loadFromLocalStorage(): boolean {

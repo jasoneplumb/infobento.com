@@ -36,7 +36,7 @@ import type {
   StocksConfig,
   HolidaysConfig,
 } from './state';
-import { getBoxes, getDisplaySettings, getRefreshesPerDay } from './state';
+import { getBoxes, getDisplaySettings, getRefreshesPerDay, legacyHolidaysLocation } from './state';
 
 // -- Editor → core ----------------------------------------------------------
 
@@ -379,12 +379,18 @@ export function fromBentoBox(box: BentoBox): ExportBox {
         data: cfg?.['data'],
       } as StocksConfig;
       break;
-    case 'holidays':
-      // A pre-#358 config has a countryCode and no city. It maps to a blank
-      // location, and state's load migration gives the row one (dropping the
-      // code, which the editor no longer models).
-      config = { city: str(cfg?.['city']), data: cfg?.['data'] } as HolidaysConfig;
+    case 'holidays': {
+      // A pre-#358 config has a countryCode and no city: it becomes the
+      // country's name, a location that geocodes back to the same country, so
+      // its cached `data` stays valid. The code is dropped (the editor writes
+      // locations only).
+      const city = str(cfg?.['city']);
+      config = {
+        city: city.trim() ? city : legacyHolidaysLocation(cfg?.['countryCode']),
+        data: cfg?.['data'],
+      } as HolidaysConfig;
       break;
+    }
     default:
       config = { _placeholder: '' };
   }

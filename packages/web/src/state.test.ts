@@ -40,6 +40,7 @@ import {
   setLandscape,
   mergeBoxes,
   setSplitRatio,
+  legacyHolidaysLocation,
 } from './state.js';
 import { DEFAULT_PROFILE_ID, DEVICE_PROFILES } from '@infobento/core';
 
@@ -808,50 +809,57 @@ describe('divider position (#339)', () => {
 });
 
 describe('holidays rows from before locations (#358)', () => {
-  const legacyHolidays = {
-    id: '2',
+  const XMAS = { name: 'Christmas Day', date: '2026-12-25' };
+  const legacyHolidays = (id: string, countryCode: string, data?: unknown) => ({
+    id,
     type: 'holidays',
     label: 'Holidays',
-    config: {
-      type: 'holidays',
-      countryCode: 'GB',
-      data: { name: 'Christmas Day', date: '2026-12-25' },
-    },
-  };
+    config: { type: 'holidays', countryCode, ...(data ? { data } : {}) },
+  });
 
-  it("take the layout's location, dropping the code and the old country's data", () => {
+  it("take their country's name as the location, keeping that country's data", () => {
     const ok = loadConfig({
       boxes: [
         { id: '1', type: 'sun', label: 'Sun', config: { type: 'sun', city: 'Berlin' } },
-        legacyHolidays,
+        legacyHolidays('2', 'GB', XMAS),
       ],
       refreshesPerDay: 1,
     });
     expect(ok).toBe(true);
-    expect(getBoxes()[1]?.config).toEqual({ city: 'Berlin' });
+    expect(getBoxes()[1]?.config).toEqual({ city: 'United Kingdom', data: XMAS });
   });
 
-  // PR #359 review: a cloud/pairing/import load replaces the layout after
-  // startup detection has run, so a holidays-only config must fall back to the
-  // location the editor already knows rather than migrating to a blank row.
-  it("take the current layout's location when the loaded config has no other", () => {
-    setState((s) => {
-      s.boxes = [{ id: 950, type: 'sun', label: 'Sun', config: { city: 'Reykjavik' } }];
+  // PR #359 review: one shared location would merge them into one country.
+  it('each keep their own country', () => {
+    loadConfig({
+      boxes: [legacyHolidays('1', 'DE'), legacyHolidays('2', 'jp')],
+      refreshesPerDay: 1,
     });
-    const ok = loadConfig({ boxes: [legacyHolidays], refreshesPerDay: 1 });
-    expect(ok).toBe(true);
-    expect(getBoxes()).toHaveLength(1);
-    expect(getBoxes()[0]?.config).toEqual({ city: 'Reykjavik' });
+    expect(getBoxes().map((b) => b.config)).toEqual([{ city: 'Germany' }, { city: 'Japan' }]);
   });
 
   it('are migrated on a localStorage-shaped (version-2) load too', () => {
     const ok = loadConfig({
       version: 2,
-      boxes: [{ type: 'holidays', label: 'Holidays', config: { countryCode: 'GB' } }],
+      boxes: [{ type: 'holidays', label: 'Holidays', config: { countryCode: 'GB', data: XMAS } }],
     });
     expect(ok).toBe(true);
-    expect(typeof (getBoxes()[0]?.config as { city?: unknown }).city).toBe('string');
-    expect(getBoxes()[0]?.config).not.toHaveProperty('countryCode');
+    expect(getBoxes()[0]?.config).toEqual({ city: 'United Kingdom', data: XMAS });
+  });
+
+  // PR #359 review: a cloud/pairing/import load replaces the layout after
+  // startup detection has run, so a row with no location and no code must take
+  // the location the editor already knows rather than staying blank.
+  it("take the current layout's location when they have neither location nor code", () => {
+    setState((s) => {
+      s.boxes = [{ id: 950, type: 'sun', label: 'Sun', config: { city: 'Reykjavik' } }];
+    });
+    loadConfig({
+      version: 2,
+      boxes: [{ type: 'holidays', label: 'Holidays', config: { city: '' } }],
+    });
+    expect(getBoxes()).toHaveLength(1);
+    expect(getBoxes()[0]?.config).toEqual({ city: 'Reykjavik' });
   });
 
   it('leave a row that already has a location alone', () => {
@@ -863,6 +871,19 @@ describe('holidays rows from before locations (#358)', () => {
       ],
     });
     expect(getBoxes()[1]?.config).toEqual({ city: 'Tokyo' });
+  });
+});
+
+describe('legacyHolidaysLocation', () => {
+  it.each([
+    ['GB', 'United Kingdom'],
+    [' us ', 'United States'],
+    ['XX', ''],
+    ['GBR', ''],
+    ['G/', ''],
+    [undefined, ''],
+  ])('maps %o to %o', (code, name) => {
+    expect(legacyHolidaysLocation(code)).toBe(name);
   });
 });
 
