@@ -171,4 +171,33 @@ describe('holidays box config', () => {
   it.each(['GB', 'gb', 'Gb'])('accepts the 2-letter country code %o', (countryCode) => {
     expect(validateBentoConfig(holidaysConfig({ type: 'holidays', countryCode })).valid).toBe(true);
   });
+
+  it('accepts a holidays box configured by location', () => {
+    expect(
+      validateBentoConfig(holidaysConfig({ type: 'holidays', city: 'Berlin, Germany' })).valid,
+    ).toBe(true);
+  });
+
+  // A pre-#358 stored config may hold both; the location wins downstream, and
+  // the legacy code must still be shape-checked while it is present.
+  it('accepts a location alongside a legacy country code, but still checks the code', () => {
+    expect(
+      validateBentoConfig(holidaysConfig({ type: 'holidays', city: 'Berlin', countryCode: 'DE' }))
+        .valid,
+    ).toBe(true);
+    const result = validateBentoConfig(
+      holidaysConfig({ type: 'holidays', city: 'Berlin', countryCode: 'GB/../x' }),
+    );
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => e.path.endsWith('countryCode'))).toBe(true);
+  });
+
+  it.each([{}, { city: '' }, { city: '   ' }])(
+    'requires a location when there is no legacy country code (%o)',
+    (fields) => {
+      const result = validateBentoConfig(holidaysConfig({ type: 'holidays', ...fields }));
+      expect(result.valid).toBe(false);
+      expect(result.errors.some((e) => e.path.endsWith('city'))).toBe(true);
+    },
+  );
 });

@@ -59,18 +59,7 @@ export function renderHolidaysBox(
   if (contentWidth <= 0) return;
 
   if (!config.data) {
-    // Uppercase here: the schema accepts "gb" (every consumer normalises before
-    // use), so without this the placeholder is the one place a lowercase code
-    // would be shown to the user verbatim.
-    renderPlaceholder(
-      fb,
-      cx,
-      cy,
-      contentWidth,
-      contentEnd,
-      config.countryCode.toUpperCase(),
-      metrics,
-    );
+    renderPlaceholder(fb, cx, cy, contentWidth, contentEnd, placeholderLabel(config), metrics);
     return;
   }
 
@@ -153,9 +142,20 @@ export function renderHolidaysBox(
 }
 
 /**
+ * What the placeholder names: the location (#358), else a legacy config's
+ * country code, else nothing. The code is uppercased because the schema accepts
+ * "gb" (every consumer normalises before use), so without this the placeholder
+ * would be the one place a lowercase code is shown verbatim.
+ */
+function placeholderLabel(config: HolidaysBoxConfig): string {
+  return config.city?.trim() || (config.countryCode ?? '').trim().toUpperCase();
+}
+
+/**
  * intent: Render placeholder when no holiday data has been fetched yet
- * method: Country code and "No data" in small text, using the same
- *   absolute-Y pattern as uv.ts to avoid overdraw when y > 0
+ * method: Location (or legacy country code) and "No data" in small text, using
+ *   the same absolute-Y pattern as uv.ts to avoid overdraw when y > 0; with no
+ *   label, "No data" alone
  */
 function renderPlaceholder(
   fb: FrameBuffer,
@@ -163,7 +163,7 @@ function renderPlaceholder(
   y: number,
   maxWidth: number,
   maxY: number,
-  countryCode: string,
+  label: string,
   metrics: FontMetrics,
 ): void {
   // drawTextWrapped blits its first line before testing the height bound, so a
@@ -171,22 +171,22 @@ function renderPlaceholder(
   // site — the shared helper's behaviour is relied on by every other box type.
   if (y + metrics.bodySize > maxY) return;
 
-  let cy =
-    y +
-    drawTextWrapped(
-      fb,
-      x,
-      y,
-      countryCode,
-      maxWidth,
-      maxY - y,
-      GRAY_LIGHT,
-      metrics.bodySize,
-      metrics.weight,
-    );
-  cy += 2;
-
-  if (cy + metrics.bodySize > maxY) return;
+  let cy = y;
+  if (label) {
+    cy +=
+      drawTextWrapped(
+        fb,
+        x,
+        y,
+        label,
+        maxWidth,
+        maxY - y,
+        GRAY_LIGHT,
+        metrics.bodySize,
+        metrics.weight,
+      ) + 2;
+    if (cy + metrics.bodySize > maxY) return;
+  }
 
   drawText(fb, x, cy, 'No data', maxWidth, GRAY_LIGHT, metrics.bodySize, metrics.weight);
 }

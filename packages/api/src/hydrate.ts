@@ -25,6 +25,7 @@ import type {
   StockData,
   StockDuration,
   HolidayData,
+  HolidaysBoxConfig,
 } from '@infobento/core';
 import {
   InMemoryCache,
@@ -41,6 +42,7 @@ import {
   fetchOnThisDay as dataFetchOnThisDay,
   fetchQuote as dataFetchQuote,
   fetchNextPublicHoliday as dataFetchNextPublicHoliday,
+  fetchNextPublicHolidayForLocation as dataFetchNextPublicHolidayForLocation,
   resolveDateOffsets,
   UTC_OFFSET_TTL_MS,
   type Cache,
@@ -70,6 +72,7 @@ export interface HydrateDeps {
   readonly fetchOnThisDay: (category: string) => Promise<OnThisDayResult | null>;
   readonly fetchQuote: (tags: string) => Promise<QuoteResult | null>;
   readonly fetchNextPublicHoliday: (countryCode: string) => Promise<HolidayData | null>;
+  readonly fetchNextPublicHolidayForLocation: (location: string) => Promise<HolidayData | null>;
 }
 
 // Per-provider freshness ceilings (RFC 0001 §3). Each is scaled down to the
@@ -179,6 +182,42 @@ export async function hydrateConfig(config: BentoConfig, deps: HydrateDeps): Pro
     ...config,
     boxes: await resolveDateOffsets(boxes, (city) => offsetForCity(city, deps)),
   };
+}
+
+/**
+ * What a holidays box asks the provider for: its location (#358), else the
+ * legacy country code of a config stored before locations; null when neither
+ * is set. Location keys follow /api/box-data's scheme (`holidays:<normalized,
+ * lowercased location>`), so spellings that differ only in case or spacing
+ * share one entry. Legacy keys stay uppercase, so a location spelled "gb"
+ * never collides with the code "GB" in this cache.
+ */
+function holidaysTarget(
+  config: HolidaysBoxConfig,
+  deps: HydrateDeps,
+): {
+  readonly key: string;
+  readonly label: string;
+  readonly fetch: () => Promise<HolidayData | null>;
+} | null {
+  // Normalized exactly as the route's parseLocation does.
+  const city = (config.city ?? '').trim().replace(/\s+/g, ' ');
+  if (city) {
+    return {
+      key: `holidays:${city.toLowerCase()}`,
+      label: `holidays "${city}"`,
+      fetch: () => deps.fetchNextPublicHolidayForLocation(city),
+    };
+  }
+  const code = (config.countryCode ?? '').trim().toUpperCase();
+  if (code) {
+    return {
+      key: `holidays:${code}`,
+      label: `holidays "${code}"`,
+      fetch: () => deps.fetchNextPublicHoliday(code),
+    };
+  }
+  return null;
 }
 
 /** Resolve a city's UTC offset through the shared cache (undefined on failure). */
@@ -339,17 +378,17 @@ async function hydrateBox(
     }
     case 'holidays': {
       if (!box.config) return box;
-      const code = box.config.countryCode.trim().toUpperCase();
-      const data = code
+      const target = holidaysTarget(box.config, deps);
+      const data = target
         ? await resolveCached<HolidayData>(
             deps,
-            `holidays:${code}`,
+            target.key,
             // Not scaled by refresh interval: holiday data changes at most once
             // per day when a holiday passes. A 12h TTL already refreshes twice
             // daily without hammering the upstream.
             HOLIDAYS_TTL_MS,
-            `holidays "${code}"`,
-            () => deps.fetchNextPublicHoliday(code),
+            target.label,
+            target.fetch,
           )
         : undefined;
       return { ...box, config: { ...box.config, data } };
@@ -522,5 +561,6 @@ export function defaultHydrateDeps(): HydrateDeps {
     fetchOnThisDay: dataFetchOnThisDay,
     fetchQuote: (tags) => dataFetchQuote({ tags }),
     fetchNextPublicHoliday: dataFetchNextPublicHoliday,
+    fetchNextPublicHolidayForLocation: dataFetchNextPublicHolidayForLocation,
   };
 }
