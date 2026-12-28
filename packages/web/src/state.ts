@@ -121,7 +121,7 @@ export interface StocksConfig {
 }
 
 export interface HolidaysConfig {
-  countryCode: string;
+  city: string;
   data?: HolidayData;
 }
 
@@ -221,7 +221,7 @@ const DEFAULTS: Record<EditorBoxType, () => EditorBoxConfig> = {
   horoscope: () => ({ sign: '', content: '', date: '' }),
   onthisday: () => ({ content: '', category: 'events' }),
   stocks: () => ({ symbol: '', duration: DEFAULT_STOCK_DURATION }),
-  holidays: () => ({ countryCode: '' }),
+  holidays: () => ({ city: '' }),
 };
 
 export const BOX_TYPE_LABELS: Record<EditorBoxType, string> = {
@@ -366,6 +366,7 @@ export const LOCATION_TYPES: ReadonlySet<EditorBoxType> = new Set([
   'aqi',
   'uv',
   'pollen',
+  'holidays',
 ]);
 
 // Box types whose city is optional but still location-parameterized (#183).
@@ -1176,6 +1177,7 @@ function hydrateBoxes(
     if (clamped !== 50) box.splitRatio = clamped;
     return box;
   });
+  migrateCountryCodeHolidays(boxes);
   // Repair orphaned split markers from older bug where reordering split pairs.
   for (let i = 0; i < boxes.length; i++) {
     const box = boxes[i];
@@ -1187,6 +1189,27 @@ function hydrateBoxes(
     }
   }
   return boxes;
+}
+
+/**
+ * Holidays rows saved before #358 hold a `countryCode` and no `city`. Give each
+ * the location the layout's other rows use (else the last known one; blank is
+ * filled by detection, as for any empty location row) and drop the code — the
+ * editor writes locations only. Cached `data` belongs to the old country, so it
+ * goes too, and the form refetches for the location. Mutates `boxes`.
+ */
+function migrateCountryCodeHolidays(boxes: EditorBox[]): void {
+  const known =
+    boxes
+      .filter((b) => LOCATION_TYPES.has(b.type))
+      .map((b) => (b.config as { city?: unknown }).city)
+      .find((city): city is string => typeof city === 'string' && city.trim() !== '') ??
+    lastKnownLocation;
+  for (const box of boxes) {
+    if (box.type !== 'holidays') continue;
+    if (typeof (box.config as { city?: unknown }).city === 'string') continue;
+    box.config = { city: known } satisfies HolidaysConfig;
+  }
 }
 
 function loadFromLocalStorage(): boolean {

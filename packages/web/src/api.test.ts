@@ -33,7 +33,7 @@ describe('editor box-data helpers (#287)', () => {
     await fetchAirQuality('Portland');
     await fetchUvIndex('Portland');
     await fetchPollen('Berlin');
-    await fetchNextPublicHoliday(' gb ');
+    await fetchNextPublicHoliday(' Berlin ');
 
     const urls = mock.mock.calls.map((call: unknown[]) => String(call[0]));
     expect(urls).toEqual([
@@ -44,7 +44,7 @@ describe('editor box-data helpers (#287)', () => {
       '/api/box-data/aqi?location=Portland',
       '/api/box-data/uv?location=Portland',
       '/api/box-data/pollen?location=Berlin',
-      '/api/box-data/holidays?country=GB',
+      '/api/box-data/holidays?location=Berlin',
     ]);
   });
 
@@ -62,11 +62,10 @@ describe('editor box-data helpers (#287)', () => {
     expect(await fetchUvIndex('Portland')).toBeNull();
   });
 
-  it('skips the request entirely for an empty location or a malformed country', async () => {
+  it('skips the request entirely for an empty location', async () => {
     const mock = stubFetch({ data: null });
     expect(await fetchWeather('   ')).toBeNull();
-    expect(await fetchNextPublicHoliday('')).toBeNull();
-    expect(await fetchNextPublicHoliday('GBR')).toBeNull();
+    expect(await fetchNextPublicHoliday('  ')).toBeNull();
     expect(mock).not.toHaveBeenCalled();
   });
 });

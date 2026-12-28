@@ -806,3 +806,58 @@ describe('divider position (#339)', () => {
     }
   });
 });
+
+describe('holidays rows from before locations (#358)', () => {
+  const legacyHolidays = {
+    id: '2',
+    type: 'holidays',
+    label: 'Holidays',
+    config: {
+      type: 'holidays',
+      countryCode: 'GB',
+      data: { name: 'Christmas Day', date: '2026-12-25' },
+    },
+  };
+
+  it("take the layout's location, dropping the code and the old country's data", () => {
+    const ok = loadConfig({
+      boxes: [
+        { id: '1', type: 'sun', label: 'Sun', config: { type: 'sun', city: 'Berlin' } },
+        legacyHolidays,
+      ],
+      refreshesPerDay: 1,
+    });
+    expect(ok).toBe(true);
+    expect(getBoxes()[1]?.config).toEqual({ city: 'Berlin' });
+  });
+
+  it('are migrated on a localStorage-shaped (version-2) load too', () => {
+    const ok = loadConfig({
+      version: 2,
+      boxes: [{ type: 'holidays', label: 'Holidays', config: { countryCode: 'GB' } }],
+    });
+    expect(ok).toBe(true);
+    expect(typeof (getBoxes()[0]?.config as { city?: unknown }).city).toBe('string');
+    expect(getBoxes()[0]?.config).not.toHaveProperty('countryCode');
+  });
+
+  it('leave a row that already has a location alone', () => {
+    loadConfig({
+      version: 2,
+      boxes: [
+        { type: 'sun', label: 'Sun', config: { city: 'Berlin' } },
+        { type: 'holidays', label: 'Holidays', config: { city: 'Tokyo' } },
+      ],
+    });
+    expect(getBoxes()[1]?.config).toEqual({ city: 'Tokyo' });
+  });
+});
+
+describe('holidays is a location row (#358)', () => {
+  it('defaults a new box to the known location', () => {
+    addBox('sun');
+    updateConfig(getBoxes()[0]!.id, 'city', 'Oslo');
+    addBox('holidays');
+    expect(getBoxes()[1]?.config).toEqual({ city: 'Oslo' });
+  });
+});

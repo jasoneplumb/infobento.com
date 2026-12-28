@@ -65,21 +65,6 @@ function validateRequired(fieldName: string): ValidationRule {
   };
 }
 
-/**
- * Mirrors the API's `countryCode` schema (`/^[A-Za-z]{2}$/`) so the form can
- * never report a value as valid that the server would reject.
- */
-function validateCountryCode(): ValidationRule {
-  return {
-    validate: (value: string) => {
-      const v = value.trim();
-      if (v === '') return 'Please enter a country code';
-      if (!/^[A-Za-z]{2}$/.test(v)) return 'Use a 2-letter country code, e.g. GB';
-      return null;
-    },
-  };
-}
-
 function validateUrl(): ValidationRule {
   return {
     validate: (value: string) => {
@@ -1041,51 +1026,44 @@ function buildHolidaysForm(box: EditorBox): DocumentFragment {
   }
 
   const doFetch = async (): Promise<void> => {
-    const code = cfg.countryCode.trim().toUpperCase();
-    // Require a complete code: a half-typed "G" would otherwise fetch, come
-    // back null, and show "Country code not found" next to the field
-    // validator's "Use a 2-letter country code" — two contradictory messages.
-    if (code.length !== 2) return;
+    const city = cfg.city;
+    if (!city.trim()) return;
     statusEl.textContent = 'Fetching…';
-    const data = await fetchNextPublicHoliday(code);
+    const data = await fetchNextPublicHoliday(city);
     // Debouncing cancels the pending timer but not an in-flight request, so a
-    // slow response for a previous code can land after a newer one. Drop it if
-    // the field has moved on rather than writing the wrong country's holiday.
-    if (cfg.countryCode.trim().toUpperCase() !== code) return;
+    // slow response for a previous location can land after a newer one. Drop
+    // it if the field has moved on rather than writing the wrong country's
+    // holiday.
+    if (cfg.city !== city) return;
     if (data) {
       updateHolidaysData(box.id, data);
       statusEl.textContent = `Next: ${data.name} (${data.date})`;
     } else {
-      statusEl.textContent = 'Country code not found or no upcoming holidays.';
+      statusEl.textContent = 'Location not found, or no holiday data for its country.';
     }
   };
 
-  // Strip anything that is not a letter as it is typed. `maxLength` alone lets
-  // through values like "G1" or "//", which the API schema rejects — sanitising
-  // at the source keeps the editor incapable of producing an invalid config.
-  const codeInput = inputEl('text', cfg.countryCode, (v) => {
-    const code = v
-      .replace(/[^A-Za-z]/g, '')
-      .toUpperCase()
-      .slice(0, 2);
-    if (code !== v) codeInput.value = code;
-    updateConfig(box.id, 'countryCode', code);
+  const cityInput = inputEl('text', cfg.city, (v) => {
+    updateConfig(box.id, 'city', v);
     debouncedFetch(box.id, doFetch);
   });
-  codeInput.placeholder = 'e.g. GB, US, DE';
-  codeInput.maxLength = 2;
+  cityInput.placeholder = 'e.g. Portland, OR';
 
   frag.appendChild(
-    makeField('Country Code (ISO 3166-1 alpha-2)', codeInput, validateCountryCode()),
+    makeLocationField(cityInput, (city) => {
+      updateConfig(box.id, 'city', city);
+      void doFetch();
+    }),
   );
   frag.appendChild(statusEl);
 
   const note = document.createElement('div');
   note.className = 'field-hint';
-  note.textContent = 'Two-letter country code. ~100 countries supported via Nager.Date.';
+  note.textContent =
+    "Shows the public holidays of the location's country. ~100 countries supported via Nager.Date.";
   frag.appendChild(note);
 
-  if (cfg.countryCode.trim().length === 2 && !cfg.data) {
+  if (cfg.city.trim() && !cfg.data) {
     void doFetch();
   }
 

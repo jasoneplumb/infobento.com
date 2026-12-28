@@ -208,7 +208,7 @@ export function toBentoBox(editor: EditorBox): BentoBox {
       return {
         ...base,
         type: 'holidays',
-        config: { type: 'holidays', countryCode: c.countryCode, data: c.data },
+        config: { type: 'holidays', city: c.city, data: c.data },
       };
     }
     default:
@@ -380,10 +380,11 @@ export function fromBentoBox(box: BentoBox): ExportBox {
       } as StocksConfig;
       break;
     case 'holidays':
-      config = {
-        countryCode: str(cfg?.['countryCode']),
-        data: cfg?.['data'],
-      } as HolidaysConfig;
+      // A pre-#358 config has a countryCode and no city: leave `city` unset so
+      // state's load migration gives the row a location (and drops the code).
+      config = (
+        typeof cfg?.['city'] === 'string' ? { city: cfg['city'], data: cfg['data'] } : {}
+      ) as HolidaysConfig;
       break;
     default:
       config = { _placeholder: '' };

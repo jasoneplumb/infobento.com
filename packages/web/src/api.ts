@@ -24,11 +24,11 @@ import type {
 // proxy routes return exactly these). Imported for the local annotations below
 // and re-exported, so the two packages never drift apart.
 import type { QuoteResult, HoroscopeResult, OnThisDayResult, StocksResult } from '@infobento/data';
-import { isValidCountryCode, UTC_OFFSET_TTL_MS } from '@infobento/data';
+import { UTC_OFFSET_TTL_MS } from '@infobento/data';
 
 export type { QuoteResult, HoroscopeResult, OnThisDayResult, StocksResult };
 
-// -- Location-based + holiday box data (via /api/box-data) -------------------
+// -- Location-based box data (via /api/box-data) ----------------------------
 
 /**
  * GET `/api/box-data/:type` and unwrap its `{ data }` envelope. Returns null on
@@ -187,12 +187,9 @@ export function fetchPollen(location: string): Promise<PollenData | null> {
   return fetchForLocation<PollenData>('pollen', location);
 }
 
-/** Next public holiday for an ISO 3166-1 alpha-2 country code. */
-export function fetchNextPublicHoliday(countryCode: string): Promise<HolidayData | null> {
-  const code = countryCode.trim().toUpperCase();
-  // Same check the route applies, so a malformed code costs no round trip.
-  if (!isValidCountryCode(code)) return Promise.resolve(null);
-  return fetchBoxData<HolidayData>('holidays', { country: code });
+/** Next public holiday in the country the location is in (#358). */
+export function fetchNextPublicHoliday(location: string): Promise<HolidayData | null> {
+  return fetchForLocation<HolidayData>('holidays', location);
 }
 
 // -- Quote (via Hono API proxy) ---------------------------------------------
