@@ -246,6 +246,32 @@ describe('renderHolidaysBox', () => {
     expect(inkIn(render({ type: 'holidays', countryCode: 'GB' }), 0, H)).toBeGreaterThan(0);
   });
 
+  // The placeholder names the location (#358); a legacy config names its code.
+  it('names the location in the no-data placeholder, over a legacy code', () => {
+    const byCity = render({ type: 'holidays', city: 'Berlin' });
+    expect(render({ type: 'holidays', city: 'Berlin', countryCode: 'GB' })).toEqual(byCity);
+    expect(byCity).not.toEqual(render({ type: 'holidays', countryCode: 'GB' }));
+  });
+
+  it('shows the uppercased legacy code when there is no location', () => {
+    expect(render({ type: 'holidays', city: ' ', countryCode: 'gb' })).toEqual(
+      render({ type: 'holidays', countryCode: 'GB' }),
+    );
+  });
+
+  it('draws "No data" alone, not a blank line, with neither location nor code', () => {
+    const bare = render({ type: 'holidays' });
+    const labelled = render({ type: 'holidays', countryCode: 'GB' });
+    expect(inkIn(bare, 0, H)).toBeGreaterThan(0);
+    expect(inkIn(bare, 0, H)).toBeLessThan(inkIn(labelled, 0, H));
+    // "No data" takes the label's line rather than sitting below an empty one.
+    const firstInkRow = (data: Uint8Array): number => {
+      for (let r = 0; r < H; r++) if (inkIn(data, r, r + 1) > 0) return r;
+      return -1;
+    };
+    expect(firstInkRow(bare)).toBe(firstInkRow(labelled));
+  });
+
   // Was previously `inkIn(data, H, H)`, which is a no-op: the loop condition
   // `r < H` is false on the first iteration, so it asserted nothing. It also
   // could not have worked — `render()` allocates a buffer exactly H tall, so

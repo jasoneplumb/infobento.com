@@ -1,7 +1,11 @@
 /**
- * Intent: Next public holiday for a country from the Nager.Date API.
+ * Intent: Next public holiday for a country — or for the country a location is
+ *   in — from the Nager.Date API.
  * Context: Free, no API key. ~100 countries. Returns the first entry of
- *   NextPublicHolidays — already future-scoped and sorted ascending.
+ *   NextPublicHolidays — already future-scoped and sorted ascending. The
+ *   location form geocodes first (Nominatim, shared rate-limit queue) and uses
+ *   the place's country, so the box is configured like every other regional
+ *   box (#358).
  * Pattern: Pure `fetch`; returns null on any failure (HTTP error, empty
  *   array, or malformed payload). Date is stored as-is; the renderer derives
  *   the countdown at draw time so a cached payload never goes stale.
@@ -9,17 +13,14 @@
 
 import type { HolidayData } from '@infobento/core';
 import { isIsoDateString } from '@infobento/core';
+import { geocode } from './geocode.js';
 import { IDENTIFYING_HEADERS } from './user-agent.js';
 
 /** ISO 3166-1 alpha-2: exactly two ASCII letters, no URL-significant characters. */
 const COUNTRY_CODE_RE = /^[A-Z]{2}$/;
 
-/**
- * Whether `code` (already trimmed and uppercased) has the ISO 3166-1 alpha-2
- * shape. The single definition every caller validates against, so the editor,
- * the API route and this fetcher cannot disagree.
- */
-export function isValidCountryCode(code: string): boolean {
+/** Whether `code` (already trimmed and uppercased) has the ISO 3166-1 alpha-2 shape. */
+function isValidCountryCode(code: string): boolean {
   return COUNTRY_CODE_RE.test(code);
 }
 
@@ -69,4 +70,17 @@ export async function fetchNextPublicHoliday(countryCode: string): Promise<Holid
   } catch {
     return null;
   }
+}
+
+/**
+ * Fetch the next public holiday in the country `location` is in ("Portland,
+ * OR", "Berlin", "Japan"). Returns null when the location cannot be geocoded,
+ * has no country (open sea), or the country has no Nager.Date coverage.
+ */
+export async function fetchNextPublicHolidayForLocation(
+  location: string,
+): Promise<HolidayData | null> {
+  const place = await geocode(location);
+  if (!place?.countryCode) return null;
+  return fetchNextPublicHoliday(place.countryCode);
 }

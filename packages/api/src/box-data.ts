@@ -15,14 +15,13 @@ import {
   fetchAirQuality,
   fetchForecast,
   fetchForecast3D,
-  fetchNextPublicHoliday,
+  fetchNextPublicHolidayForLocation,
   fetchPollen,
   fetchSunTimes,
   fetchUtcOffset,
   UTC_OFFSET_TTL_MS,
   fetchUvIndex,
   fetchWeather,
-  isValidCountryCode,
 } from '@infobento/data';
 import {
   AQI_TTL_MS,
@@ -186,18 +185,10 @@ export function parseBoxDataRequest(type: string, query: Query): BoxDataParseRes
       // The date box's timezone (#310): the editor preview needs the same
       // offset device hydration resolves, shaped as core's DateData.
       return locationOnly(type, UTC_OFFSET_TTL_MS, fetchDateData, query);
-    case 'holidays': {
-      const code = (query('country') ?? '').trim().toUpperCase();
-      if (!isValidCountryCode(code)) return fail('Invalid or missing country');
-      return {
-        ok: true,
-        request: {
-          key: `holidays:${code}`,
-          ttlMs: HOLIDAYS_TTL_MS,
-          fetch: () => fetchNextPublicHoliday(code),
-        },
-      };
-    }
+    case 'holidays':
+      // By location, like every other regional box (#358): the country is the
+      // one the location geocodes to.
+      return locationOnly(type, HOLIDAYS_TTL_MS, fetchNextPublicHolidayForLocation, query);
     default:
       return fail('Unknown box type');
   }

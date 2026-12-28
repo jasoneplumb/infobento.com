@@ -237,9 +237,20 @@ export interface HolidayData {
   readonly date: string; // ISO date, e.g. '2026-08-31'
 }
 
+/**
+ * Configured by location like the other regional boxes (#358): the holidays
+ * shown are those of the country `city` geocodes to. At least one of `city` and
+ * `countryCode` is set; a non-blank `city` wins.
+ */
 export interface HolidaysBoxConfig {
   readonly type: 'holidays';
-  readonly countryCode: string; // ISO 3166 alpha-2, e.g. 'GB', 'US'
+  readonly city?: string; // free-form location, e.g. 'Portland, OR', 'Berlin'
+  /**
+   * Legacy (pre-#358) ISO 3166-1 alpha-2 code, e.g. 'GB'. Still honoured
+   * because stored device configs are rendered without re-validation, but the
+   * editor no longer writes it.
+   */
+  readonly countryCode?: string;
   readonly data?: HolidayData;
 }
 

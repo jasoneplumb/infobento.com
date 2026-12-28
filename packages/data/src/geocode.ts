@@ -1,8 +1,9 @@
 /**
  * Intent: Resolve a free-form location string to coordinates via Nominatim.
- * Context: Five box fetchers (weather, forecast, forecast3d, sun, aqi) geocode
- *          first. All share one process-global rate-limit queue so the union of
- *          callers stays within Nominatim's 1 req/sec policy (RFC 0001 §3).
+ * Context: Every location-parameterized box fetcher (weather, forecast,
+ *          forecast3d, sun, aqi, uv, pollen, holidays) geocodes first. All
+ *          share one process-global rate-limit queue so the union of callers
+ *          stays within Nominatim's 1 req/sec policy (RFC 0001 §3).
  * Pattern: Pure `fetch`; returns null on any failure (the resilience primitive).
  */
 
@@ -13,12 +14,15 @@ export interface GeocodeResult {
   readonly latitude: number;
   readonly longitude: number;
   readonly displayName: string;
+  /** ISO 3166-1 alpha-2, uppercased; null when Nominatim gives none (open sea). */
+  readonly countryCode: string | null;
 }
 
 interface NominatimResult {
   lat: string;
   lon: string;
   display_name: string;
+  address?: { country_code?: string };
 }
 
 /** Nominatim's usage policy caps callers at 1 request per second. */
@@ -51,7 +55,9 @@ async function requestGeocode(query: string): Promise<GeocodeResult | null> {
     const url =
       `https://nominatim.openstreetmap.org/search` +
       `?q=${encodeURIComponent(query)}` +
-      `&format=json&limit=1`;
+      // addressdetails adds `address.country_code`, which the holidays box
+      // needs to pick its country — same request, no second lookup.
+      `&format=json&limit=1&addressdetails=1`;
     // Nominatim's usage policy requires an identifying User-Agent. It's a
     // forbidden request header in browser `fetch` (silently dropped there), but
     // it's sent server-side, where geocode runs at pull-time hydration.
@@ -71,7 +77,8 @@ async function requestGeocode(query: string): Promise<GeocodeResult | null> {
     const longitude = Number(first.lon);
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
 
-    return { latitude, longitude, displayName: first.display_name };
+    const countryCode = first.address?.country_code?.toUpperCase() ?? null;
+    return { latitude, longitude, displayName: first.display_name, countryCode };
   } catch {
     return null;
   }

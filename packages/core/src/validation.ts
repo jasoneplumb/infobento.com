@@ -222,18 +222,26 @@ const HolidayDataSchema = z.object({
   date: z.string().refine(isIsoDateString, 'Must be a real ISO date (YYYY-MM-DD)'),
 });
 
-const HolidaysBoxConfigSchema = z.object({
-  type: z.literal('holidays'),
-  // Exactly two ASCII letters. The code is interpolated into the Nager.Date
-  // request path, so anything permitting '/', '.' or '?' allows traversal to
-  // an unintended upstream endpoint. Case-insensitive because every consumer
-  // (data fetcher, API hydrate) already uppercases before use — rejecting
-  // "gb" would buy no safety while breaking direct API callers.
-  countryCode: z
-    .string()
-    .regex(/^[A-Za-z]{2}$/, 'Must be a 2-letter ISO 3166-1 alpha-2 country code'),
-  data: HolidayDataSchema.optional(),
-});
+const HolidaysBoxConfigSchema = z
+  .object({
+    type: z.literal('holidays'),
+    // The location whose country's holidays are shown (#358).
+    city: z.string().optional(),
+    // Legacy, optional since #358. Exactly two ASCII letters: the code is
+    // interpolated into the Nager.Date request path, so anything permitting
+    // '/', '.' or '?' allows traversal to an unintended upstream endpoint. Case-insensitive because every consumer
+    // (data fetcher, API hydrate) already uppercases before use — rejecting
+    // "gb" would buy no safety while breaking direct API callers.
+    countryCode: z
+      .string()
+      .regex(/^[A-Za-z]{2}$/, 'Must be a 2-letter ISO 3166-1 alpha-2 country code')
+      .optional(),
+    data: HolidayDataSchema.optional(),
+  })
+  .refine((c) => (c.city ?? '').trim() !== '' || c.countryCode !== undefined, {
+    message: 'Location is required',
+    path: ['city'],
+  });
 
 // --- BentoBox schema ---
 

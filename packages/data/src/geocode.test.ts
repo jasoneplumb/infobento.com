@@ -26,7 +26,22 @@ describe('geocode', () => {
       latitude: 45.52,
       longitude: -122.68,
       displayName: 'Portland, OR',
+      countryCode: null,
     });
+  });
+
+  it('returns the uppercased country code from the address details', async () => {
+    mockFetchOnce(true, [
+      { lat: '51.5', lon: '-0.12', display_name: 'London', address: { country_code: 'gb' } },
+    ]);
+    expect(await geocode('London')).toMatchObject({ countryCode: 'GB' });
+  });
+
+  it('requests address details, which carry the country code', async () => {
+    const spy = vi.fn(async () => ({ ok: true, json: async () => [] }) as unknown as Response);
+    vi.stubGlobal('fetch', spy);
+    await geocode('London');
+    expect((spy.mock.calls[0] as unknown as string[])[0]).toContain('&addressdetails=1');
   });
 
   it('returns null for an empty query without fetching', async () => {

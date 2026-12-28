@@ -37,6 +37,7 @@ function deps(overrides: Partial<HydrateDeps> = {}): HydrateDeps {
     fetchOnThisDay: async () => null,
     fetchQuote: async () => null,
     fetchNextPublicHoliday: async () => null,
+    fetchNextPublicHolidayForLocation: async () => null,
     ...overrides,
   };
 }
@@ -550,7 +551,68 @@ describe('sun TTL is not refresh-scaled (#194 review finding)', () => {
   });
 });
 
-describe('hydrateConfig — holidays', () => {
+describe('hydrateConfig — holidays by location (#358)', () => {
+  const HOLIDAY = { name: 'Weihnachtstag', date: '2026-12-25' } as const;
+
+  const holidaysBox = (config: Record<string, unknown>, id = 'h') => ({
+    id,
+    type: 'holidays',
+    label: 'Holidays',
+    config: { type: 'holidays', ...config },
+  });
+
+  it("fills in the holiday of the location's country", async () => {
+    const spy = vi.fn(async () => HOLIDAY);
+    const out = await hydrateConfig(
+      oneBox(holidaysBox({ city: '  Berlin,   Germany ' })),
+      deps({ fetchNextPublicHolidayForLocation: spy }),
+    );
+    // Normalized like the /api/box-data route before reaching the provider.
+    expect(spy).toHaveBeenCalledWith('Berlin, Germany');
+    const box = out.boxes[0];
+    if (box?.type !== 'holidays') throw new Error('unreachable');
+    expect(box.config?.data).toEqual(HOLIDAY);
+  });
+
+  it('prefers the location over a legacy country code', async () => {
+    const byCode = vi.fn(async () => null);
+    const byLocation = vi.fn(async () => HOLIDAY);
+    await hydrateConfig(
+      oneBox(holidaysBox({ city: 'Berlin', countryCode: 'GB' })),
+      deps({ fetchNextPublicHoliday: byCode, fetchNextPublicHolidayForLocation: byLocation }),
+    );
+    expect(byLocation).toHaveBeenCalledWith('Berlin');
+    expect(byCode).not.toHaveBeenCalled();
+  });
+
+  it('keys the cache by normalized location, so spellings that differ in case share it', async () => {
+    const spy = vi.fn(async () => HOLIDAY);
+    const config = {
+      boxes: [holidaysBox({ city: 'Berlin' }), holidaysBox({ city: ' BERLIN ' }, 'h2')],
+      refreshesPerDay: 2,
+    } as unknown as BentoConfig;
+    await hydrateConfig(config, deps({ fetchNextPublicHolidayForLocation: spy }));
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('fetches nothing when neither a location nor a code is set', async () => {
+    const byCode = vi.fn(async () => HOLIDAY);
+    const byLocation = vi.fn(async () => HOLIDAY);
+    const out = await hydrateConfig(
+      oneBox(holidaysBox({ city: '  ' })),
+      deps({ fetchNextPublicHoliday: byCode, fetchNextPublicHolidayForLocation: byLocation }),
+    );
+    expect(byCode).not.toHaveBeenCalled();
+    expect(byLocation).not.toHaveBeenCalled();
+    const box = out.boxes[0];
+    if (box?.type !== 'holidays') throw new Error('unreachable');
+    expect(box.config?.data).toBeUndefined();
+  });
+});
+
+// Configs stored before #358 hold only a country code and are rendered without
+// re-validation, so this path must keep working.
+describe('hydrateConfig — holidays by legacy country code', () => {
   const HOLIDAY = { name: 'Christmas Day', date: '2026-12-25' } as const;
 
   const holidaysBox = (countryCode: string, data?: unknown) => ({

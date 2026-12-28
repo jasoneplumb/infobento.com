@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app, _resetBoxDataForTesting, _resetGeolocateCacheForTesting } from './server.js';
 import { USER_AGENT } from '@infobento/data';
+import type * as DataModule from '@infobento/data';
 import {
   _resetSingletonForTesting,
   getDb,
@@ -18,6 +19,25 @@ import {
   requestForget,
 } from './db.js';
 import { _resetForTesting as resetRateLimit, RATE_LIMIT_RATE } from './rate-limit.js';
+
+// The /api/box-data mechanics tests (cache, retry, admission) need an upstream
+// that answers in one call. Holidays geocodes first (#358), through a
+// process-global queue that runs one Nominatim call at a time, 1 s apart — so
+// 8 concurrent misses, or 31 distinct ones, could not be exercised through it.
+// Those tests flip this switch to treat the location as the country code; the
+// geocode -> country step is covered by @infobento/data's holidays tests.
+// Every other test gets the real fetcher.
+const holidaysStub = vi.hoisted(() => ({ locationIsCountryCode: false }));
+vi.mock('@infobento/data', async (importOriginal) => {
+  const real = await importOriginal<typeof DataModule>();
+  return {
+    ...real,
+    fetchNextPublicHolidayForLocation: (location: string) =>
+      holidaysStub.locationIsCountryCode
+        ? real.fetchNextPublicHoliday(location)
+        : real.fetchNextPublicHolidayForLocation(location),
+  };
+});
 
 const OAUTH_ENV = [
   'GOOGLE_CLIENT_ID',
@@ -597,10 +617,12 @@ describe('GET /api/box-data/:type (#287)', () => {
 
   beforeEach(() => {
     _resetBoxDataForTesting();
+    holidaysStub.locationIsCountryCode = true;
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    holidaysStub.locationIsCountryCode = false;
   });
 
   it('geocodes server-side and sends the identifying User-Agent upstream', async () => {
@@ -633,7 +655,7 @@ describe('GET /api/box-data/:type (#287)', () => {
   it('returns 200 with data: null when the upstream fails (absence is normal)', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('upstream down')));
 
-    const res = await app.request('/api/box-data/holidays?country=GB');
+    const res = await app.request('/api/box-data/holidays?location=GB');
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ data: null });
   });
@@ -641,8 +663,8 @@ describe('GET /api/box-data/:type (#287)', () => {
   it('serves a repeat request from cache, keyed on the normalized input', async () => {
     const fetchMock = stubHolidays();
 
-    const first = await app.request('/api/box-data/holidays?country=gb');
-    const second = await app.request('/api/box-data/holidays?country=%20GB%20');
+    const first = await app.request('/api/box-data/holidays?location=gb');
+    const second = await app.request('/api/box-data/holidays?location=%20GB%20');
     const expected = { data: { name: 'Christmas Day', date: '2026-12-25' } };
     expect(await first.json()).toEqual(expected);
     expect(await second.json()).toEqual(expected);
@@ -659,7 +681,7 @@ describe('GET /api/box-data/:type (#287)', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify(HOLIDAY)));
     vi.stubGlobal('fetch', fetchMock);
 
-    const url = '/api/box-data/holidays?country=GB';
+    const url = '/api/box-data/holidays?location=GB';
     expect(await (await app.request(url)).json()).toEqual({ data: null });
     expect(await (await app.request(url)).json()).toEqual({
       data: { name: 'Christmas Day', date: '2026-12-25' },
@@ -674,7 +696,8 @@ describe('GET /api/box-data/:type (#287)', () => {
     ['/api/box-data/weather?location=Oslo&unit=K', 'Invalid unit'],
     ['/api/box-data/forecast?location=Oslo&hours=99', 'Invalid hours'],
     ['/api/box-data/forecast3d?location=Oslo&days=-1', 'Invalid days'],
-    ['/api/box-data/holidays?country=GB%2F..', 'Invalid or missing country'],
+    // The pre-#358 country parameter is gone.
+    ['/api/box-data/holidays?country=GB', 'Invalid or missing location'],
   ])('400s %s without calling upstream', async (url, error) => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
@@ -688,7 +711,7 @@ describe('GET /api/box-data/:type (#287)', () => {
   it('rate-limits upstream-bound misses per client, but still serves cache hits', async () => {
     const fetchMock = stubHolidays();
     const get = async (code: string, headers: Record<string, string> = CLIENT): Promise<Response> =>
-      app.request(`/api/box-data/holidays?country=${code}`, { headers });
+      app.request(`/api/box-data/holidays?location=${code}`, { headers });
 
     for (const code of CODES.slice(0, 30)) {
       expect((await get(code)).status).toBe(200);
@@ -717,7 +740,7 @@ describe('GET /api/box-data/:type (#287)', () => {
 
     // Distinct clients, so the per-client limiter is not what trips.
     const request = async (code: string, i: number): Promise<Response> =>
-      app.request(`/api/box-data/holidays?country=${code}`, {
+      app.request(`/api/box-data/holidays?location=${code}`, {
         headers: { 'x-forwarded-for': `203.0.113.${String(i)}` },
       });
     const inflight = CODES.slice(0, 8).map(request);

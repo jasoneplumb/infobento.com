@@ -66,6 +66,42 @@ describe('toBentoBox / fromBentoBox round-trip', () => {
     expect(out.config).toMatchObject({ tags: 'wisdom, life' });
   });
 
+  it('holidays: city round-trips and no country code is written (#358)', () => {
+    const box: EditorBox = {
+      id: 6,
+      type: 'holidays',
+      label: 'Holidays',
+      config: { city: 'Berlin', data: { name: 'Weihnachtstag', date: '2026-12-25' } },
+    };
+    expect(toBentoBox(box).config).toEqual({
+      type: 'holidays',
+      city: 'Berlin',
+      data: { name: 'Weihnachtstag', date: '2026-12-25' },
+    });
+    expect(roundTrip(box).config).toEqual(box.config);
+  });
+
+  // The location is filled in by state's load migration, not invented here.
+  it("holidays: a pre-#358 country-code config maps to the country's name", () => {
+    const out = fromBentoBox({
+      id: '7',
+      type: 'holidays',
+      label: 'Holidays',
+      config: { type: 'holidays', countryCode: 'GB' },
+    });
+    expect(out.config).toEqual({ city: 'United Kingdom' });
+  });
+
+  it('holidays: a location wins over a legacy code', () => {
+    const out = fromBentoBox({
+      id: '8',
+      type: 'holidays',
+      label: 'Holidays',
+      config: { type: 'holidays', city: 'Berlin', countryCode: 'GB' },
+    });
+    expect(out.config).toEqual({ city: 'Berlin' });
+  });
+
   it('preserves split layout markers (side + non-default ratio)', () => {
     const out = roundTrip({
       id: 5,
