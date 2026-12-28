@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.45.0] - 2026-12-28
+
+### Changed
+
+- **The Public Holidays box is configured by Location, like the other regional boxes (#358, #359).** It takes the same Location field as weather, sun, AQI, UV and pollen, including "Use my location", and a new box starts with the location already in use. It shows the next holiday of the country the location is in: the location is geocoded through Nominatim, which every location box already uses, and Nager.Date receives only the resulting country code. A location in a country Nager.Date doesn't cover shows "No data", with the location named in the placeholder.
+- **Holidays boxes saved with a country code keep their country (#359).** A device whose stored config has only a country code keeps rendering that country until the config is saved again. In the editor, the code becomes the country's English name ("GB" becomes "United Kingdom"), so two boxes for different countries stay different.
+- **`GET /api/box-data/holidays` takes `?location=` instead of `?country=` (#359).** The editor was its only caller.
+- **Dependency updates (#356, #357).** `typescript-eslint` 8.77.0 and `hono` 4.13.28. The hono release fixes three advisories (GHSA-mw99-gmf7-9h45, GHSA-fp85-3h2p-83r3, GHSA-c3fr-c59r-vjqg) in streaming HEAD responses, `validator()` and `hono/jsx/dom/server`; the API uses none of those features.
+
 ## [0.44.0] - 2026-12-27
 
 ### Added

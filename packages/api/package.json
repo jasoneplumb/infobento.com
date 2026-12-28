@@ -1,6 +1,6 @@
 {
   "name": "@infobento/api",
-  "version": "0.44.0",
+  "version": "0.45.0",
   "description": "InfoBento API: Hono server rendering device framebuffers, plus passkey/OAuth auth and device pairing.",
   "keywords": [
     "infobento",
