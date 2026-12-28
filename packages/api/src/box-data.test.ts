@@ -60,6 +60,16 @@ describe('parseBoxDataRequest', () => {
     expect(errorOf('utcoffset', {})).toBe('Invalid or missing location');
   });
 
+  it('resolves holidays by location, keyed by the normalized location', () => {
+    expect(keyOf('holidays', { location: '  Berlin,   Germany ' })).toBe(
+      'holidays:berlin, germany',
+    );
+    expect(errorOf('holidays', { location: ' ' })).toBe('Invalid or missing location');
+    expect(errorOf('holidays', { location: 'x'.repeat(MAX_LOCATION_LENGTH + 1) })).toBe(
+      'Invalid or missing location',
+    );
+  });
+
   it('requires a two-letter country code for holidays', () => {
     expect(keyOf('holidays', { country: ' gb ' })).toBe('holidays:GB');
     expect(errorOf('holidays', {})).toBe('Invalid or missing country');

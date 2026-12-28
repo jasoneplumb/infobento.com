@@ -16,6 +16,7 @@ import {
   fetchForecast,
   fetchForecast3D,
   fetchNextPublicHoliday,
+  fetchNextPublicHolidayForLocation,
   fetchPollen,
   fetchSunTimes,
   fetchUtcOffset,
@@ -187,6 +188,12 @@ export function parseBoxDataRequest(type: string, query: Query): BoxDataParseRes
       // offset device hydration resolves, shaped as core's DateData.
       return locationOnly(type, UTC_OFFSET_TTL_MS, fetchDateData, query);
     case 'holidays': {
+      // By location, like every other regional box (#358): the country is the
+      // one the location geocodes to.
+      if (query('location') !== undefined) {
+        return locationOnly(type, HOLIDAYS_TTL_MS, fetchNextPublicHolidayForLocation, query);
+      }
+      // TODO(#358 phase 3): remove once the editor sends `location`.
       const code = (query('country') ?? '').trim().toUpperCase();
       if (!isValidCountryCode(code)) return fail('Invalid or missing country');
       return {

@@ -1,5 +1,7 @@
-import { describe, it, expect, afterEach, vi } from 'vitest';
-import { fetchNextPublicHoliday } from './holidays.js';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { fetchNextPublicHoliday, fetchNextPublicHolidayForLocation } from './holidays.js';
+import { __setNominatimQueue } from './geocode.js';
+import { RateLimitedQueue } from './nominatim-queue.js';
 
 function mockFetch(body: unknown, ok = true): void {
   vi.stubGlobal(
@@ -139,5 +141,57 @@ describe('fetchNextPublicHoliday', () => {
     expect((spy.mock.calls[0] as string[])[0]).toBe(
       'https://date.nager.at/api/v3/NextPublicHolidays/GB',
     );
+  });
+});
+
+describe('fetchNextPublicHolidayForLocation', () => {
+  beforeEach(() => {
+    // Zero-interval queue so tests don't wait a real second between geocodes.
+    __setNominatimQueue(new RateLimitedQueue(0));
+  });
+
+  /** Answer Nominatim with `place` and Nager.Date with `holidays`, by host. */
+  function mockUpstreams(place: unknown, holidays: unknown = []): ReturnType<typeof vi.fn> {
+    const spy = vi.fn(
+      async (url: string) =>
+        ({
+          ok: true,
+          json: async () => (url.includes('nominatim') ? place : holidays),
+        }) as unknown as Response,
+    );
+    vi.stubGlobal('fetch', spy);
+    return spy;
+  }
+
+  it("fetches the holidays of the location's country", async () => {
+    const spy = mockUpstreams(
+      [{ lat: '52.5', lon: '13.4', display_name: 'Berlin', address: { country_code: 'de' } }],
+      [{ date: '2026-12-25', localName: 'Weihnachtstag', name: 'Christmas Day' }],
+    );
+    expect(await fetchNextPublicHolidayForLocation('Berlin')).toEqual({
+      name: 'Weihnachtstag',
+      date: '2026-12-25',
+    });
+    expect((spy.mock.calls[1] as string[])[0]).toBe(
+      'https://date.nager.at/api/v3/NextPublicHolidays/DE',
+    );
+  });
+
+  it('returns null without asking Nager.Date when the location is not found', async () => {
+    const spy = mockUpstreams([]);
+    expect(await fetchNextPublicHolidayForLocation('Nowheresville')).toBeNull();
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns null without asking Nager.Date when the place has no country', async () => {
+    const spy = mockUpstreams([{ lat: '0', lon: '-30', display_name: 'Atlantic Ocean' }]);
+    expect(await fetchNextPublicHolidayForLocation('Atlantic Ocean')).toBeNull();
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns null for an empty location without fetching', async () => {
+    const spy = mockUpstreams([]);
+    expect(await fetchNextPublicHolidayForLocation('  ')).toBeNull();
+    expect(spy).not.toHaveBeenCalled();
   });
 });
